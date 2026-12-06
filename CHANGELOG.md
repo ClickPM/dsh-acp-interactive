@@ -2,6 +2,17 @@
 
 Release notes for [dsh-acp-interactive](README.md). 中文版见 [CHANGELOG.zh.md](CHANGELOG.zh.md).
 
+## 1.5.1
+
+Version `1.5.1` resolves startup readiness races for user-patched plugins and credentials while adding per-model reasoning metadata and same-name MCP shadowing. The composed DeepSeek Harness baseline stays on `0.2.2-rc.5` and `@agentclientprotocol/sdk` `1.4.0`.
+
+- **User-patched MCP startup readiness**: Non-probe `session/new`, `session/load`, `session/resume`, and lazy probe materialization now await initial Cordis Loader settlement (`src/startup.ts`, bounded by `startupReadyTimeoutMs`, default `10000ms`, and per-request abortable) before creating an agent, so Turn 1 deterministically sees `- insert:` `@deepseek-ai/dsh-mcp-client` tools from `$DSH_HOME/cordis.patch.yml` (inherited by sessions and in-process `spawn`/`fork` subagents) while `initialize` and unmaterialized T3 probes stay fast.
+- **Same-name global/session MCP shadowing**: When a client supplies a session `mcpServers` entry with the same `serverName` as a root-level patched `dsh-mcp-client`, `installGlobalMcpShadow` masks inherited global tools under `mcp__<serverName>__` (tracking `tools/change` dynamically) and forwards `systemPrompt` to shadow global `mcp:<serverName>` instructions without affecting sibling sessions.
+- **Early launcher teardown**: `src/bin.ts` registers `SIGINT`, `SIGTERM`, and `finished(process.stdin)` inside `boot()`'s host-preparation hook so closing `stdin` disposes the host immediately even while an optional remote MCP server is still connecting.
+- **Credentials readiness & T3 per-model reasoning metadata**: `waitForCredentialsReady` ensures pipelined `session/new` and `configOptions` wait for `dsh-credentials-local` before building provider catalogs (`dsh-llm-pi-ai` routes), and `sessionConfiguration` projects per-model reasoning metadata (`models.availableModels[]._meta`) alongside authoritative `configOptions` on `session/new`, `session/load`, and `session/resume`.
+
+See the [User-Patched MCP Startup Readiness Agent Note](docs/agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md) and [Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](docs/agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md).
+
 ## 1.5.0
 
 Version `1.5.0` moves the composed DeepSeek Harness baseline from `0.2.0-rc.2` to `0.2.2-rc.5` and resolves four ACP client integration issues surfaced with T3 Code (`driver: "acpRegistry"`). The advertised ACP surface remains grounded in `@agentclientprotocol/sdk` `1.4.0`.

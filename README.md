@@ -66,15 +66,15 @@ Tool calls run inside the Harness sandbox. Under the `read-only` preset a write 
 
 ![The approved write card with its content, the read-back, and the created file](assets/zed-edit-result.png)
 
-## What's new in 1.5.0
+## What's new in 1.5.1
 
-Version `1.5.0` upgrades the composed DeepSeek Harness baseline to `0.2.2-rc.5` and adds T3 Code compatibility:
+Version `1.5.1` keeps the DeepSeek Harness `0.2.2-rc.5` baseline and fixes startup readiness races and multi-provider T3 Code compatibility:
 
-- **0.2.2-rc.5 runtime alignment**: composes `@deepseek-ai/dsh-working-directory` (removing the deleted `{{cwd}}` template variable from `system-prompt`) and `@deepseek-ai/dsh-tool-executor-native`, removes the deleted `@deepseek-ai/dsh-invariants` package, migrates model switching to per-step `agent.model` (`installModelSelection` / `current()` / `select()`), raises `session-title-first-prompt-llm` `maxOutputTokens` to `4096`, and tracks upstream `DEFAULT_MODELS` (`deepseek-flash` `[text, image]` and `deepseek-v4-pro` `[text]`) via live `/models` listing.
-- **Managed in-process subagents**: `subagent` and `subagent_fork` (introduced in `1.3.0`) now launch async managed activations (`delivery: 'parent'`) settled via `waitForTreeWork` and `drainDescendants` quiescence (`interrupt` on user `session/cancel`). The parent card stays `in_progress` while folding child events until `subagent/end`, child sessions are excluded solely by `origin === 'subagent'`, and `dsh-user-questions` rejects live delegated callers with `DELEGATED_CALLER`.
-- **T3 Code ACP integration**: accepts hybrid v2/v1 `initialize` payloads (`protocolVersion >= 1` returning `1`, `clientInfo ?? info`, `clientCapabilities ?? capabilities`), supports stdio MCP bridge commands containing spaces (`shell: false`, preserved `env`, `McpClient.Config` defaults), keeps `t3-code-provider-test` / `t3-code-provider-probe` probes zero-disk-residue until an agent is actually mutated or prompted, and gates `imagePromptEnabled` on raster attachment MIME support while rejecting images on text-only models (`-32602`) before persistence.
+- **User-patched MCP readiness & shadowing**: non-probe `session/new`, `session/load`, `session/resume`, and materialized probes await initial Cordis Loader startup (bounded by `startupReadyTimeoutMs`, default `10000ms`, per-request abortable) so Turn 1 and in-process `spawn`/`fork` subagents deterministically see `- insert:` `@deepseek-ai/dsh-mcp-client` tools from `$DSH_HOME/cordis.patch.yml`; client-supplied session servers with the same `serverName` dynamically mask colliding global tools and instructions, while `bin.ts` arms `stdin`-EOF/signal teardown during `boot()` so hanging remotes cannot stall exit.
+- **Pipelined credentials & per-model reasoning metadata**: `session/new` and `configOptions` wait for `dsh-credentials-local` before reading `llm-pi-ai` catalogs, and `session/new` / `load` / `resume` project per-model reasoning effort metadata (`models.availableModels[]._meta`) alongside authoritative `configOptions`.
+- **0.2.2-rc.5 runtime alignment & T3 Code ACP integration** (from `1.5.0`): composes `@deepseek-ai/dsh-working-directory`, `@deepseek-ai/dsh-tool-executor-native`, per-step `agent.model`, managed in-process subagents (`waitForTreeWork` / `drainDescendants` / `interrupt`), hybrid v2/v1 `initialize`, space-in-path stdio MCP bridges, zero-disk-residue ephemeral probes, and raster-gated image admission.
 
-See the [Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](docs/agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md), the [In-Process Subagents Agent Note](docs/agent-notes/2026-09-10-in-process-subagents.md), and the [changelog](CHANGELOG.md) for earlier releases.
+See the [User-Patched MCP Startup Readiness Agent Note](docs/agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md), the [Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](docs/agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md), the [In-Process Subagents Agent Note](docs/agent-notes/2026-09-10-in-process-subagents.md), and the [changelog](CHANGELOG.md) for earlier releases.
 
 ## Configuration
 

@@ -66,15 +66,15 @@ dsh-acp-interactive --setup
 
 ![批准后的写入卡片及其内容、回读，以及创建出的文件](assets/zed-edit-result.png)
 
-## 1.5.0 新增
+## 1.5.1 新增
 
-`1.5.0` 将组合的 DeepSeek Harness 基线升级至 `0.2.2-rc.5`，并解决 T3 Code 的四项兼容性问题：
+`1.5.1` 沿用 DeepSeek Harness `0.2.2-rc.5` 基线，修复启动就绪竞态并完善多 provider T3 Code 兼容：
 
-- **0.2.2-rc.5 运行时对齐**：组合 `@deepseek-ai/dsh-working-directory`（从 `system-prompt` 移除已删除的 `{{cwd}}` 模板变量）与 `@deepseek-ai/dsh-tool-executor-native`，移除上游已删除的 `@deepseek-ai/dsh-invariants`，将模型选择迁移至按 step 生效的 `agent.model`（`installModelSelection` / `current()` / `select()`），将 `session-title-first-prompt-llm` 的 `maxOutputTokens` 提升至 `4096`，并移除手写模型覆盖以跟随上游 `DEFAULT_MODELS`（`deepseek-flash` `[text, image]` 与 `deepseek-v4-pro` `[text]`）及 `/models` 目录。
-- **受管进程内 subagent activation**：`subagent` 与 `subagent_fork`（于 `1.3.0` 引入）现在启动异步受管 activation（`delivery: 'parent'`），通过 `waitForTreeWork` 与 `drainDescendants` 达到树静止（用户 `session/cancel` 发出 `interrupt`）。父卡片在 `subagent/end` 之前保持 `in_progress` 并持续折叠子事件，子 session 仅依据 `origin === 'subagent'` 过滤，`dsh-user-questions` 以 `DELEGATED_CALLER` 拒绝存活的委托调用方。
-- **T3 Code ACP 集成兼容**：支持 v2/v1 混合 `initialize` 协商（`protocolVersion >= 1` 返回 `1`、`clientInfo ?? info`、`clientCapabilities ?? capabilities`），支持路径含空格的 stdio MCP bridge 命令（`shell: false`、保留 `env`、`McpClient.Config` 默认参数），让 `t3-code-provider-test` / `t3-code-provider-probe` 探针在未实际调用或修改前保持零磁盘残留，并把 `imagePromptEnabled` 收紧为要求光栅图片 MIME 支持且在持久化字节前对纯文字模型返回 `-32602`。
+- **用户补丁 MCP 启动就绪与同名遮蔽**：非探针 `session/new`、`session/load`、`session/resume` 以及探针物化前会有界且可取消地等待初始 Cordis Loader 启动完成（`startupReadyTimeoutMs`，默认 `10000ms`），确保首轮与进程内 `spawn`/`fork` subagent 稳定可见 `$DSH_HOME/cordis.patch.yml` 中 `- insert:` 挂载的 `@deepseek-ai/dsh-mcp-client` 工具；客户端传入同名 `serverName` 时动态遮蔽同命名空间的根级工具与指令，同时 `bin.ts` 在 `boot()` 准备阶段即挂好 `stdin` EOF／信号退出，避免远端挂起拖住进程。
+- **流水线凭据就绪与每模型思考档位元数据**：`session/new` 与 `configOptions` 等待 `dsh-credentials-local` 加载完成再构建 `llm-pi-ai` 目录，`session/new` / `load` / `resume` 同步返回每模型思考档位兼容元数据（`models.availableModels[]._meta`）。
+- **0.2.2-rc.5 运行时对齐与 T3 Code ACP 集成**（承接 `1.5.0`）：组合 `@deepseek-ai/dsh-working-directory`、`@deepseek-ai/dsh-tool-executor-native`、按 step 生效的 `agent.model`、受管进程内 subagent（`waitForTreeWork` / `drainDescendants` / `interrupt`）、v2/v1 混合 `initialize`、含空格路径 stdio MCP bridge、零磁盘残留探针会话与严格光栅图片准入。
 
-详见 [Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](docs/agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md)、[In-Process Subagents Agent Note](docs/agent-notes/2026-09-10-in-process-subagents.md)，更早版本见[更新日志](CHANGELOG.zh.md)。
+详见 [User-Patched MCP Startup Readiness Agent Note](docs/agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md)、[Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](docs/agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md)、[In-Process Subagents Agent Note](docs/agent-notes/2026-09-10-in-process-subagents.md)，更早版本见[更新日志](CHANGELOG.zh.md)。
 
 ## 配置
 

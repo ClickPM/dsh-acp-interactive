@@ -2,6 +2,17 @@
 
 [dsh-acp-interactive](README.zh.md) 的版本说明。English: [CHANGELOG.md](CHANGELOG.md).
 
+## 1.5.1
+
+`1.5.1` 修复用户补丁插件与本地凭据的启动就绪竞态，并补充按模型粒度的思考档位元数据与同名 MCP 遮蔽。组合的 DeepSeek Harness 基线保持在 `0.2.2-rc.5`，ACP SDK 保持 `1.4.0`。
+
+- **用户补丁 MCP 启动就绪门闩**：非探针 `session/new`、`session/load`、`session/resume` 以及探针惰性物化在创建 agent 前会等待初始 Cordis Loader 启动完成（`src/startup.ts`，默认上限 `startupReadyTimeoutMs: 10000ms`，支持按请求取消），保证首轮即稳定可见 `$DSH_HOME/cordis.patch.yml` 中 `- insert:` 挂载的 `@deepseek-ai/dsh-mcp-client` 工具（会话与进程内 `spawn`/`fork` subagent 均自动继承），同时保持 `initialize` 与未物化 T3 探针快速返回。
+- **同名根级／会话级 MCP 遮蔽**：当客户端在某个 session 中显式传入与根级补丁同名的 `serverName` 时，`installGlobalMcpShadow` 会按 `mcp__<serverName>__` 动态遮蔽继承的根级工具（随 `tools/change` 更新）并转发 `systemPrompt` 遮蔽根级 `mcp:<serverName>` 指令，且不影响其他 session。
+- **提前挂载启动器退出处理**：`src/bin.ts` 改为在 `boot()` 的宿主准备回调中即注册 `SIGINT`、`SIGTERM` 与 `finished(process.stdin)`，即使远端可选 MCP 仍在连接中，关闭 `stdin` 也能立即销毁宿主并干净退出。
+- **凭据就绪屏障与 T3 每模型思考档位元数据**：`waitForCredentialsReady` 确保紧跟 `initialize` 发送的 `session/new` 与 `configOptions` 等待 `dsh-credentials-local` 加载完成再构建多 provider 目录；`sessionConfiguration` 在 `session/new`、`session/load`、`session/resume` 中同步输出各模型的兼容思考档位元数据（`models.availableModels[]._meta`）。
+
+详见 [User-Patched MCP Startup Readiness Agent Note](docs/agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md) 与 [Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](docs/agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md)。
+
 ## 1.5.0
 
 `1.5.0` 将组合的 DeepSeek Harness 基线从 `0.2.0-rc.2` 升级至 `0.2.2-rc.5`，并解决与 T3 Code（`driver: "acpRegistry"`）集成时发现的四项兼容问题。公布的 ACP 能力面仍基于 `@agentclientprotocol/sdk` `1.4.0`。
