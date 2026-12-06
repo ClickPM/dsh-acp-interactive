@@ -21,7 +21,22 @@ const ctx = await boot(
   'dsh-acp-interactive',
   setup ? setupConfigPath : configPath,
   userPatches,
-  host => { host.provide(DSH_LAUNCH_ENVIRONMENT_KEY, environment) },
+  host => {
+    host.provide(DSH_LAUNCH_ENVIRONMENT_KEY, environment)
+    if (!setup) {
+      const stop = (code: number): void => {
+        void host.fiber.dispose().finally(() => process.exit(code))
+      }
+      for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+        process.once(signal, () => stop(signal === 'SIGINT' ? 130 : 0))
+      }
+      // The client owns the transport: once our stdin has ended (even while
+      // optional user-patched plugins such as remote MCP servers are still
+      // starting inside boot), dispose the host immediately so hanging
+      // startups, watchers, and indexes cannot keep this process alive.
+      finished(process.stdin, () => stop(0))
+    }
+  },
 )
 if (setup) {
   try {
@@ -29,15 +44,4 @@ if (setup) {
   } finally {
     await ctx.fiber.dispose()
   }
-} else {
-  const stop = (code: number): void => {
-    void ctx.fiber.dispose().finally(() => process.exit(code))
-  }
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => stop(signal === 'SIGINT' ? 130 : 0))
-  }
-  // The client owns the transport: once our stdin has ended (or already had
-  // by the time boot finished) the ACP connection is over, and the
-  // composition's watchers and indexes must not keep this process alive.
-  finished(process.stdin, () => stop(0))
 }

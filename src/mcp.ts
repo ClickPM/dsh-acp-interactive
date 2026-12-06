@@ -14,6 +14,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { McpServer } from '@agentclientprotocol/sdk'
 import * as McpClient from '@deepseek-ai/dsh-mcp-client'
 import type { Config as McpClientConfig } from '@deepseek-ai/dsh-mcp-client'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 
 const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
@@ -120,6 +121,20 @@ export async function installSessionMcp(
   const llm = agentCtx.get('llm')
   /* v8 ignore next -- acp-interactive injects llm; retained for custom composition diagnostics. */
   if (llm !== undefined) host.provide('llm', llm)
+  const systemPrompt = agentCtx.get('systemPrompt')
+  /* v8 ignore next -- tools injects systemPrompt; retained for custom composition diagnostics. */
+  if (systemPrompt !== undefined) {
+    host.provide('systemPrompt', {
+      section: (section: Parameters<typeof systemPrompt.section>[0]) => {
+        const off = agentCtx.systemPrompt.section(section)
+        host.effect(() => off, 'acp-interactive.session-mcp.prompt-section')
+        return off
+      },
+      getSectionOrder: (orderName: Parameters<typeof systemPrompt.getSectionOrder>[0]) => (
+        systemPrompt.getSectionOrder(orderName)
+      ),
+    } as never)
+  }
 
   let disposing: Promise<void> | undefined
   const dispose = (): Promise<void> => (disposing ??= host.fiber.dispose())
@@ -145,6 +160,7 @@ export async function installSessionMcp(
       }
       signal.throwIfAborted()
     }
+    installGlobalMcpShadow(agentCtx, configs)
     return { dispose }
   } catch (error: unknown) {
     await dispose()
@@ -178,4 +194,46 @@ function entriesToRecord(
     result[entry.name] = entry.value
   }
   return result
+}
+
+/**
+ * Mask root-level MCP tools whose server namespace matches a client-provided
+ * session MCP server so a per-session override cleanly replaces (rather than
+ * mixes with) a user-patched global server of the same `serverName`.
+ * `tools.restrict()` filters only inherited global tools, leaving the agent's
+ * own session-scoped registrations visible.
+ */
+function installGlobalMcpShadow(
+  agentCtx: Context,
+  configs: readonly McpClientConfig[],
+): void {
+  const prefixes = configs.map(config => `mcp__${config.serverName}__`)
+  let currentNames: string[] = []
+  let releaseMask: (() => void) | undefined
+  let syncing = false
+
+  const sync = (): void => {
+    if (syncing) return
+    const nextNames = agentCtx.tools.definitions()
+      .map(definition => definition.name)
+      .filter(name => prefixes.some(prefix => name.startsWith(prefix)))
+      .sort()
+    if (nextNames.length === currentNames.length
+      && nextNames.every((name, index) => name === currentNames[index])) {
+      return
+    }
+    syncing = true
+    try {
+      releaseMask?.()
+      releaseMask = nextNames.length === 0
+        ? undefined
+        : agentCtx.tools.restrict({ deny: nextNames })
+      currentNames = nextNames
+    } finally {
+      syncing = false
+    }
+  }
+
+  sync()
+  agentCtx.on('tools/change', sync)
 }

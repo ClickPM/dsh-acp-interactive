@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   environment: { values: new Map(), get: vi.fn() },
   installFailLoud: vi.fn(),
   loadLayeredEnv: vi.fn(),
+  loadUserPatches: vi.fn(() => undefined),
+  runDeepSeekApiKeySetup: vi.fn(() => Promise.resolve()),
   provide: vi.fn(),
   launchEnvironmentKey: Symbol('launch-environment'),
   /** Callbacks the launcher hands to stream.finished(process.stdin, ...). */
@@ -21,8 +23,8 @@ vi.mock('@deepseek-ai/dsh-app-boot', () => ({
 }))
 
 vi.mock('../src/setup.js', () => ({
-  loadUserPatches: vi.fn(() => undefined),
-  runDeepSeekApiKeySetup: vi.fn(),
+  loadUserPatches: mocks.loadUserPatches,
+  runDeepSeekApiKeySetup: mocks.runDeepSeekApiKeySetup,
 }))
 
 vi.mock('node:stream', async (importOriginal) => {
@@ -54,8 +56,9 @@ it('boots the package config and disposes on both supported process signals', as
   const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
   mocks.loadLayeredEnv.mockReturnValue(mocks.environment)
   mocks.boot.mockImplementation(async (_name, _configPath, _overlay, configureHost) => {
-    configureHost({ provide: mocks.provide })
-    return { fiber: { dispose: mocks.dispose } }
+    const host = { provide: mocks.provide, fiber: { dispose: mocks.dispose } }
+    configureHost(host)
+    return host
   })
 
   await import('../src/bin.js')
@@ -82,4 +85,39 @@ it('boots the package config and disposes on both supported process signals', as
   mocks.stdinFinished[0]?.()
   await vi.waitFor(() => { expect(exit).toHaveBeenCalledWith(0) })
   expect(mocks.dispose).toHaveBeenCalledTimes(3)
+})
+
+it('runs --setup with explicit DSH_HOME and disposes without wiring ACP stdin shutdown', async () => {
+  vi.resetModules()
+  mocks.boot.mockReset()
+  mocks.dispose.mockClear()
+  mocks.provide.mockClear()
+  mocks.loadUserPatches.mockClear()
+  mocks.runDeepSeekApiKeySetup.mockClear()
+  mocks.stdinFinished.length = 0
+  const credentials = { describe: vi.fn(), set: vi.fn() }
+  const originalArgv = process.argv
+  process.argv = ['node', 'bin.js', '--setup']
+  mocks.environment.get.mockReturnValue({ value: '/tmp/custom-dsh-home' })
+  mocks.loadLayeredEnv.mockReturnValue(mocks.environment)
+  mocks.boot.mockImplementation(async (_name, _configPath, _overlay, configureHost) => {
+    const host = { provide: mocks.provide, credentials, fiber: { dispose: mocks.dispose } }
+    configureHost(host)
+    return host
+  })
+  try {
+    await import('../src/bin.js')
+    expect(mocks.loadUserPatches).toHaveBeenCalledWith('dsh-acp-interactive', '/tmp/custom-dsh-home')
+    expect(mocks.boot).toHaveBeenCalledWith(
+      'dsh-acp-interactive',
+      expect.stringMatching(/[\\/]config[\\/]setup\.yml$/),
+      undefined,
+      expect.any(Function),
+    )
+    expect(mocks.runDeepSeekApiKeySetup).toHaveBeenCalledWith(credentials)
+    expect(mocks.dispose).toHaveBeenCalledTimes(1)
+    expect(mocks.stdinFinished).toHaveLength(0)
+  } finally {
+    process.argv = originalArgv
+  }
 })

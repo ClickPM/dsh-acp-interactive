@@ -3,7 +3,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -16,6 +16,9 @@ import {
   type Client,
   type SessionNotification,
 } from '@agentclientprotocol/sdk'
+import { McpServer as ProtocolMcpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 
 const roots: string[] = []
 
@@ -665,5 +668,323 @@ it('runs a session-scoped stdio MCP tool through the built launcher', async () =
     child.kill('SIGTERM')
     await new Promise<void>(resolveClose => child.once('close', () => resolveClose()))
     await new Promise<void>((resolveClose, reject) => mock.server.close(error => error === undefined ? resolveClose() : reject(error)))
+  }
+})
+
+it('awaits user-patched dsh-mcp-client startup so Turn 1, restore, and subagents see patched HTTP MCP tools without leaking auth headers', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-acp-patched-mcp-'))
+  roots.push(root)
+  const home = join(root, '.dsh')
+  const agentsHome = join(root, 'agents')
+  const sessions = join(root, 'sessions')
+  await Promise.all([mkdir(home), mkdir(agentsHome), mkdir(sessions)])
+
+  const seenAuth: Array<string | undefined> = []
+  let firstRequest = true
+  const mcpHttpServer = createServer((request, response) => {
+    seenAuth.push(request.headers.authorization)
+    const delayMs = firstRequest ? 250 : 0
+    firstRequest = false
+    setTimeout(() => {
+      void (async () => {
+        const server = new ProtocolMcpServer({ name: 'patched-hub', version: '1' }, { capabilities: { tools: {} } })
+        server.registerTool('ping', { inputSchema: {}, description: 'Patched ping' }, async () => ({
+          content: [{ type: 'text', text: 'patched-pong' }],
+        }))
+        const transport = new StreamableHTTPServerTransport({})
+        response.on('close', () => { void transport.close(); void server.close() })
+        await server.connect(transport as Transport)
+        await transport.handleRequest(request, response)
+      })().catch(error => response.writeHead(500).end(String(error)))
+    }, delayMs)
+  })
+  await new Promise<void>(resolveListen => mcpHttpServer.listen(0, '127.0.0.1', resolveListen))
+  const mcpAddr = mcpHttpServer.address()
+  if (mcpAddr === null || typeof mcpAddr === 'string') throw new Error('patched MCP HTTP server has no port')
+  const mcpUrl = `http://127.0.0.1:${mcpAddr.port}/mcp`
+
+  let mainRequests = 0
+  const seenToolNamesPerRequest: string[][] = []
+  const llmServer = createServer((request, response) => {
+    const chunks: Buffer[] = []
+    request.on('data', (chunk: Buffer) => chunks.push(chunk))
+    request.on('end', () => {
+      const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        max_completion_tokens?: number
+        messages?: Array<{ role?: string; content?: string }>
+        tools?: Array<{ function?: { name?: string } }>
+      }
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      const isTitleRequest = payload.max_completion_tokens === 4096
+        && payload.messages?.some(message => message.role === 'system'
+          && message.content?.includes('Create a concise title for an AI coding-assistant session')) === true
+      if (isTitleRequest) {
+        response.end([
+          'data: {"choices":[{"delta":{"role":"assistant","content":"Patched MCP check"},"index":0,"finish_reason":null}]}',
+          'data: {"choices":[{"delta":{},"index":0,"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4}}',
+          'data: [DONE]',
+          '',
+        ].join('\n\n'))
+        return
+      }
+      seenToolNamesPerRequest.push(payload.tools?.map(tool => tool.function?.name ?? '') ?? [])
+      mainRequests += 1
+      let events: string[]
+      if (mainRequests === 1) {
+        events = [
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"patched-ping-1","type":"function","function":{"name":"mcp__patched__ping","arguments":"{}"}}]},"index":0,"finish_reason":null}]}',
+          'data: {"choices":[{"delta":{},"index":0,"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}',
+          'data: [DONE]',
+          '',
+        ]
+      } else if (mainRequests === 2) {
+        events = [
+          'data: {"choices":[{"delta":{"role":"assistant","content":"turn-1-ok"},"index":0,"finish_reason":null}]}',
+          'data: {"choices":[{"delta":{},"index":0,"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}}',
+          'data: [DONE]',
+          '',
+        ]
+      } else if (mainRequests === 3) {
+        // Parent spawns an in-process subagent; verify child request also receives mcp__patched__ping.
+        events = [
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"patched-sub-1","type":"function","function":{"name":"subagent","arguments":"{\\"description\\":\\"Check MCP\\",\\"prompt\\":\\"Call patched ping\\"}"}}]},"index":0,"finish_reason":null}]}',
+          'data: {"choices":[{"delta":{},"index":0,"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}',
+          'data: [DONE]',
+          '',
+        ]
+      } else {
+        events = [
+          'data: {"choices":[{"delta":{"role":"assistant","content":"done"},"index":0,"finish_reason":null}]}',
+          'data: {"choices":[{"delta":{},"index":0,"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}}',
+          'data: [DONE]',
+          '',
+        ]
+      }
+      response.end(events.join('\n\n'))
+    })
+  })
+  await new Promise<void>(resolveListen => llmServer.listen(0, '127.0.0.1', resolveListen))
+  const llmAddr = llmServer.address()
+  if (llmAddr === null || typeof llmAddr === 'string') throw new Error('mock llm server has no port')
+  const llmBaseURL = `http://127.0.0.1:${llmAddr.port}/v1`
+
+  const secretToken = 'secret-patched-mcp-token-never-log'
+  await writeFile(join(home, '.credentials.yaml'), 'version: 1\nrefs:\n  PATCHED_LLM_KEY: test-key\n', { mode: 0o600 })
+  await writeFile(join(home, 'cordis.patch.yml'), [
+    '- id: llm-pi-ai',
+    '  name: "@deepseek-ai/dsh-llm-pi-ai"',
+    '  config:',
+    '    providers:',
+    '      patched-llm:',
+    '        displayName: Patched LLM',
+    '        api: openai-completions',
+    '        apiKeyEnv: PATCHED_LLM_KEY',
+    `        baseURL: ${llmBaseURL}`,
+    '        models:',
+    '          - id: test-model',
+    '            name: Test Model',
+    '- id: acp-interactive',
+    '  config:',
+    '    provider: patched-llm',
+    '    model: test-model',
+    '- insert:',
+    '    - id: mcp-patched',
+    '      name: "@deepseek-ai/dsh-mcp-client"',
+    '      config:',
+    '        serverName: patched',
+    '        transport: streamable-http',
+    `        url: ${mcpUrl}`,
+    '        headers:',
+    `          Authorization: Bearer ${secretToken}`,
+    '        failOnStartupError: false',
+    '',
+  ].join('\n'))
+
+  const child = spawn(process.execPath, [join(process.cwd(), 'lib', 'bin.js')], {
+    cwd: root,
+    env: {
+      ...process.env,
+      DSH_HOME: home,
+      DSH_AGENTS_HOME: agentsHome,
+      DSH_ACP_SESSIONS_ROOT: sessions,
+      DSH_PERMISSION_MODE: 'danger-full-access',
+      PATCHED_LLM_KEY: 'test-key',
+      DEEPSEEK_API_KEY: 'sk-launcher-test',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  const stderr: string[] = []
+  const updates: SessionNotification['update'][] = []
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', chunk => stderr.push(String(chunk)))
+  const client = new ClientSideConnection((_agent: Agent): Client => ({
+    sessionUpdate: async update => { updates.push(update.update) },
+    requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
+  }), ndJsonStream(
+    Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+    Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
+  ))
+  try {
+    // Immediate back-to-back initialize -> session/new -> prompt with ZERO artificial delay.
+    await client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+    const session = await client.newSession({ cwd: root, mcpServers: [] })
+    const res = await client.prompt({
+      sessionId: session.sessionId,
+      prompt: [{ type: 'text', text: 'Call patched ping right away.' }],
+    })
+    expect(res).toEqual({ stopReason: 'end_turn' })
+    expect(seenToolNamesPerRequest[0]).toContain('mcp__patched__ping')
+    expect(updates).toContainEqual(expect.objectContaining({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'patched-ping-1',
+      status: 'completed',
+      content: [{ type: 'content', content: { type: 'text', text: 'patched-pong' } }],
+    }))
+    expect(seenAuth.length).toBeGreaterThan(0)
+    expect(seenAuth.every(value => value === `Bearer ${secretToken}`)).toBe(true)
+
+    // Verify in-process subagent inherits the patched MCP tool.
+    await client.prompt({
+      sessionId: session.sessionId,
+      prompt: [{ type: 'text', text: 'Delegate to subagent.' }],
+    })
+    // Requests: 1 (parent tool call), 2 (parent answer), 3 (parent subagent call), 4 (parent post-tool),
+    // 5 (child agent turn!), 6 (parent wrap-up). Every request must include mcp__patched__ping.
+    expect(seenToolNamesPerRequest.length).toBeGreaterThanOrEqual(5)
+    for (const toolList of seenToolNamesPerRequest) {
+      expect(toolList).toContain('mcp__patched__ping')
+    }
+
+    await client.closeSession({ sessionId: session.sessionId })
+
+    // Verify session/resume also sees the patched MCP tool immediately.
+    const resumed = await client.resumeSession({ sessionId: session.sessionId, cwd: root })
+    expect(resumed).toBeDefined()
+    await client.closeSession({ sessionId: session.sessionId })
+
+    // Verify Authorization header never leaked to stderr, updates, or session logs.
+    expect(stderr.join('')).not.toContain(secretToken)
+    expect(JSON.stringify(updates)).not.toContain(secretToken)
+    const sessionFiles = await readdir(sessions, { recursive: true })
+    for (const rel of sessionFiles) {
+      const full = join(sessions, rel)
+      const content = await readFile(full, 'utf8').catch(() => '')
+      expect(content).not.toContain(secretToken)
+    }
+  } catch (error: unknown) {
+    throw new Error(`${String(error)}\nstderr:\n${stderr.join('')}`)
+  } finally {
+    child.kill('SIGTERM')
+    await new Promise<void>(resolveClose => child.once('close', () => resolveClose()))
+    await new Promise<void>(resolveClose => mcpHttpServer.close(() => resolveClose()))
+    await new Promise<void>(resolveClose => llmServer.close(() => resolveClose()))
+  }
+})
+
+it('does not block probes, bounded sessions, or stdin-EOF exit when a user-patched MCP server hangs', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-acp-hanging-mcp-'))
+  roots.push(root)
+  const home = join(root, '.dsh')
+  const agentsHome = join(root, 'agents')
+  const sessions = join(root, 'sessions')
+  await Promise.all([mkdir(home), mkdir(agentsHome), mkdir(sessions)])
+
+  // A blackholed HTTP server that accepts connections and never replies.
+  const hangingSockets = new Set<import('node:net').Socket>()
+  const hangingServer = createServer((_request, _response) => {})
+  hangingServer.on('connection', socket => {
+    hangingSockets.add(socket)
+    socket.once('close', () => hangingSockets.delete(socket))
+  })
+  await new Promise<void>(resolveListen => hangingServer.listen(0, '127.0.0.1', resolveListen))
+  const hangAddr = hangingServer.address()
+  if (hangAddr === null || typeof hangAddr === 'string') throw new Error('hanging server has no port')
+  const hangUrl = `http://127.0.0.1:${hangAddr.port}/mcp`
+
+  await writeFile(join(home, 'cordis.patch.yml'), [
+    '- id: acp-interactive',
+    '  config:',
+    '    provider: deepseek-official',
+    '    model: deepseek-v4-pro',
+    '    startupReadyTimeoutMs: 250',
+    '- insert:',
+    '    - id: mcp-hanging',
+    '      name: "@deepseek-ai/dsh-mcp-client"',
+    '      config:',
+    '        serverName: hanging',
+    '        transport: streamable-http',
+    `        url: ${hangUrl}`,
+    '        failOnStartupError: false',
+    '',
+  ].join('\n'))
+
+  const startChild = () => spawn(process.execPath, [join(process.cwd(), 'lib', 'bin.js')], {
+    cwd: root,
+    env: {
+      ...process.env,
+      DSH_HOME: home,
+      DSH_AGENTS_HOME: agentsHome,
+      DSH_ACP_SESSIONS_ROOT: sessions,
+      DEEPSEEK_API_KEY: 'sk-hang-test',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+
+  try {
+    // 1. Probe client skips the startup wait AND exits immediately on stdin EOF even while boot() is stuck on mcp-hanging.
+    const probeChild = startChild()
+    const probeExited = new Promise<number | null>(resolveExit => probeChild.once('close', resolveExit))
+    const probeClient = new ClientSideConnection((_agent: Agent): Client => ({
+      sessionUpdate: async () => {},
+      requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
+    }), ndJsonStream(
+      Writable.toWeb(probeChild.stdin) as WritableStream<Uint8Array>,
+      Readable.toWeb(probeChild.stdout) as ReadableStream<Uint8Array>,
+    ))
+    await probeClient.initialize({
+      protocolVersion: PROTOCOL_VERSION,
+      clientInfo: { name: 't3-code-provider-probe', version: '0.1.10' },
+      clientCapabilities: {},
+    })
+    const probeSession = await probeClient.newSession({ cwd: root, mcpServers: [] })
+    await probeClient.closeSession({ sessionId: probeSession.sessionId })
+    probeChild.stdin.end()
+    const probeCode = await Promise.race([
+      probeExited,
+      new Promise<'hung'>(resolveWait => setTimeout(() => resolveWait('hung'), 10_000)),
+    ])
+    expect(probeCode).toBe(0)
+    expect(await readdir(sessions)).toEqual([])
+
+    // 2. Normal client waits at most startupReadyTimeoutMs, proceeds cleanly, and does not re-wait on a second session.
+    const liveChild = startChild()
+    const liveExited = new Promise<number | null>(resolveExit => liveChild.once('close', resolveExit))
+    const liveClient = new ClientSideConnection((_agent: Agent): Client => ({
+      sessionUpdate: async () => {},
+      requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
+    }), ndJsonStream(
+      Writable.toWeb(liveChild.stdin) as WritableStream<Uint8Array>,
+      Readable.toWeb(liveChild.stdout) as ReadableStream<Uint8Array>,
+    ))
+    await liveClient.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+    const first = await liveClient.newSession({ cwd: root, mcpServers: [] })
+    await expect(liveClient.prompt({
+      sessionId: first.sessionId,
+      prompt: [{ type: 'text', text: '/plan' }],
+    })).resolves.toEqual({ stopReason: 'end_turn' })
+    const tSecond = Date.now()
+    const second = await liveClient.newSession({ cwd: root, mcpServers: [] })
+    expect(Date.now() - tSecond).toBeLessThan(1_500)
+    await liveClient.closeSession({ sessionId: first.sessionId })
+    await liveClient.closeSession({ sessionId: second.sessionId })
+    liveChild.stdin.end()
+    const liveCode = await Promise.race([
+      liveExited,
+      new Promise<'hung'>(resolveWait => setTimeout(() => resolveWait('hung'), 10_000)),
+    ])
+    expect(liveCode).toBe(0)
+  } finally {
+    for (const socket of hangingSockets) socket.destroy()
+    await new Promise<void>(resolveClose => hangingServer.close(() => resolveClose()))
   }
 })

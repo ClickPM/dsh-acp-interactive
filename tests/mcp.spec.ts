@@ -11,8 +11,10 @@ import { McpServer as ProtocolMcpServer } from '@modelcontextprotocol/sdk/server
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { z } from 'zod'
+import * as McpClient from '@deepseek-ai/dsh-mcp-client'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { mapMcpServers, McpConfigError } from '../src/mcp.js'
 import { makeHarness, textResponse, type BridgeHarness } from './harness.js'
 
@@ -443,18 +445,231 @@ describe('session-scoped MCP lifecycle', () => {
     await vi.waitFor(() => { expect(harness!.ctx.agents.list()).toEqual([]) })
     expect(harness.ctx.tools.schemas().some(tool => tool.name.startsWith('mcp__'))).toBe(false)
   })
+
+  it('inherits root-level MCP tools while shadowing same-name session overrides dynamically', async () => {
+    const globalSeen: Array<string | undefined> = []
+    httpServer = createServer((request, response) => {
+      void handleHttp(request, response, globalSeen, {
+        instructions: 'Global shared instructions.',
+        tools: [
+          { name: 'ping', description: 'Global ping', text: 'global-pong' },
+          { name: 'global_only', description: 'Global only tool', text: 'from-global' },
+        ],
+      }).catch(error => response.writeHead(500).end(String(error)))
+    })
+    await new Promise<void>(resolveListen => httpServer!.listen(0, '127.0.0.1', resolveListen))
+    const address = httpServer.address()
+    if (address === null || typeof address === 'string') throw new Error('global HTTP fixture has no address')
+    const globalUrl = `http://127.0.0.1:${address.port}/mcp`
+
+    harness = await makeHarness([
+      toolCall('mcp__shared__global_only', 'global-call', '{}'),
+      textResponse('global done'),
+      toolCall('mcp__shared__echo', 'override-call', '{"text":"scoped"}'),
+      textResponse('override done'),
+      'hang',
+      toolCall('mcp__shared__ping', 'after-cancel-call', '{}'),
+      textResponse('survived cancel'),
+    ])
+    await harness.ctx.plugin(McpClient, McpClient.Config({
+      transport: 'streamable-http',
+      serverName: 'shared',
+      url: globalUrl,
+      headers: { Authorization: 'Bearer global-secret' },
+      failOnStartupError: true,
+    }))
+    await initialize(harness)
+
+    // Session A passes no MCP servers and inherits global root MCP tools & instructions.
+    const inherited = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
+    const inheritedAgent = harness.ctx.agents.get(SessionId(inherited.sessionId))!
+    expect(harness.ctx.tools.schemas(inheritedAgent).map(tool => tool.name)).toEqual(expect.arrayContaining([
+      'mcp__shared__ping',
+      'mcp__shared__global_only',
+    ]))
+    await harness.client.prompt({ sessionId: inherited.sessionId, prompt: [{ type: 'text', text: 'call global' }] })
+    expect(harness.updates).toContainEqual(expect.objectContaining({
+      sessionId: inherited.sessionId,
+      update: expect.objectContaining({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'global-call',
+        status: 'completed',
+        content: [{ type: 'content', content: { type: 'text', text: 'from-global' } }],
+      }),
+    }))
+    expect(JSON.stringify(harness.adapter.requests[0]?.messages)).toContain('Global shared instructions.')
+
+    // Session B explicitly passes its own `shared` server: global `mcp__shared__*` tools and
+    // instructions must be shadowed while session B's own `mcp__shared__*` tools remain callable.
+    const overridden = await harness.client.newSession({
+      cwd: process.cwd(),
+      mcpServers: [stdio('shared', [{ name: 'MCP_SESSION_MARKER', value: 'override' }])],
+    })
+    const overriddenAgent = harness.ctx.agents.get(SessionId(overridden.sessionId))!
+    const overriddenNames = harness.ctx.tools.schemas(overriddenAgent).map(tool => tool.name)
+    expect(overriddenNames).toContain('mcp__shared__echo')
+    expect(overriddenNames).not.toContain('mcp__shared__global_only')
+    expect(overriddenNames).not.toContain('mcp__shared__ping')
+    await harness.client.prompt({ sessionId: overridden.sessionId, prompt: [{ type: 'text', text: 'call override' }] })
+    expect(harness.updates).toContainEqual(expect.objectContaining({
+      sessionId: overridden.sessionId,
+      update: expect.objectContaining({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'override-call',
+        status: 'completed',
+        content: [{ type: 'content', content: { type: 'text', text: 'override:scoped' } }],
+      }),
+    }))
+    expect(JSON.stringify(harness.adapter.requests[2]?.messages)).not.toContain('Global shared instructions.')
+
+    // Late-arriving global tools under the same shadowed namespace are masked on tools/change,
+    // and unrelated global tool changes leave the mask untouched.
+    const unregisterLate = harness.ctx.tools.register(defineTool({
+      name: 'mcp__shared__late_global',
+      description: 'Late global tool',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'late' }] },
+      execute: () => Promise.resolve('late'),
+    }))
+    const unregisterOther = harness.ctx.tools.register(defineTool({
+      name: 'mcp__other__tool',
+      description: 'Other global tool',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'other' }] },
+      execute: () => Promise.resolve('other'),
+    }))
+    expect(harness.ctx.tools.schemas(overriddenAgent).map(tool => tool.name)).not.toContain('mcp__shared__late_global')
+    expect(harness.ctx.tools.schemas(overriddenAgent).map(tool => tool.name)).toContain('mcp__other__tool')
+    expect(harness.ctx.tools.schemas(inheritedAgent).map(tool => tool.name)).toContain('mcp__shared__late_global')
+    unregisterOther()
+    unregisterLate()
+
+    // Cancelling a prompt on the inheriting session does NOT destroy root-level MCP for later turns.
+    const hanging = harness.client.prompt({ sessionId: inherited.sessionId, prompt: [{ type: 'text', text: 'hang' }] })
+    await vi.waitFor(() => {
+      expect(harness!.updates.some(u => u.sessionId === inherited.sessionId
+        && u.update.sessionUpdate === 'agent_message_chunk'
+        && u.update.content.type === 'text'
+        && u.update.content.text === 'partial')).toBe(true)
+    })
+    await harness.client.cancel({ sessionId: inherited.sessionId })
+    await expect(hanging).resolves.toEqual({ stopReason: 'cancelled' })
+    await harness.client.prompt({ sessionId: inherited.sessionId, prompt: [{ type: 'text', text: 'after cancel' }] })
+    expect(harness.updates).toContainEqual(expect.objectContaining({
+      sessionId: inherited.sessionId,
+      update: expect.objectContaining({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'after-cancel-call',
+        status: 'completed',
+        content: [{ type: 'content', content: { type: 'text', text: 'global-pong' } }],
+      }),
+    }))
+
+    // Removing every global `mcp__shared__*` tool releases the mask cleanly when empty.
+    const nonColliding = await harness.client.newSession({
+      cwd: process.cwd(),
+      mcpServers: [stdio('distinct')],
+    })
+    const distinctAgent = harness.ctx.agents.get(SessionId(nonColliding.sessionId))!
+    expect(harness.ctx.tools.schemas(distinctAgent).map(tool => tool.name)).toContain('mcp__shared__ping')
+    expect(harness.ctx.tools.schemas(distinctAgent).map(tool => tool.name)).toContain('mcp__distinct__echo')
+    const unregisterDistinctGlobal = harness.ctx.tools.register(defineTool({
+      name: 'mcp__distinct__late',
+      description: 'Late distinct global tool',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'late' }] },
+      execute: () => Promise.resolve('late'),
+    }))
+    expect(harness.ctx.tools.schemas(distinctAgent).map(tool => tool.name)).not.toContain('mcp__distinct__late')
+    unregisterDistinctGlobal()
+    expect(harness.ctx.tools.schemas(distinctAgent).map(tool => tool.name)).toContain('mcp__distinct__echo')
+
+    await harness.client.closeSession({ sessionId: overridden.sessionId })
+    await harness.client.closeSession({ sessionId: nonColliding.sessionId })
+    await harness.client.closeSession({ sessionId: inherited.sessionId })
+  })
+
+  it('waits for pending loader startup before creating, restoring, or materializing sessions, while probes skip it', async () => {
+    const loaderGate = Promise.withResolvers<void>()
+    let loaderAwaits = 0
+    harness = await makeHarness([textResponse('after-startup')], {
+      provider: 'mock',
+      model: 'mock',
+      startupReadyTimeoutMs: 5_000,
+    })
+    harness.ctx.provide('loader', {
+      await: () => {
+        loaderAwaits += 1
+        return loaderGate.promise
+      },
+    } as never)
+
+    await harness.client.initialize({
+      protocolVersion: PROTOCOL_VERSION,
+      clientInfo: { name: 't3-code-provider-probe', version: '0.1.10' },
+      clientCapabilities: {},
+    })
+    // Unmaterialized probe session skips the loader barrier so provider discovery stays fast.
+    const probe = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
+    expect(loaderAwaits).toBe(0)
+
+    // Materializing the probe awaits the loader barrier; closing/disposing aborts it cleanly.
+    const materializing = harness.client.prompt({
+      sessionId: probe.sessionId,
+      prompt: [{ type: 'text', text: 'materialize' }],
+    })
+    await vi.waitFor(() => { expect(loaderAwaits).toBe(1) })
+    const unregisterBootTool = harness.ctx.tools.register(defineTool({
+      name: 'mcp__boot__ready',
+      description: 'Ready after loader',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'ok' }] },
+      execute: () => Promise.resolve('ok'),
+    }))
+    loaderGate.resolve()
+    await expect(materializing).resolves.toEqual({ stopReason: 'end_turn' })
+    expect(harness.adapter.requests[0]?.tools?.map(tool => tool.name)).toContain('mcp__boot__ready')
+    unregisterBootTool()
+    await harness.client.closeSession({ sessionId: probe.sessionId })
+
+    // Verify a timed-out loader wait warns once and lets session/new proceed cleanly.
+    await harness.dispose()
+    const warnings: string[] = []
+    harness = await makeHarness([], { provider: 'mock', model: 'mock', startupReadyTimeoutMs: 25 })
+    vi.spyOn(harness.ctx.logger, 'warn').mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map(String).join(' '))
+    })
+    harness.ctx.provide('loader', { await: () => new Promise<void>(() => {}) } as never)
+    await initialize(harness)
+    const created = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
+    expect(warnings.some(message => message.includes('did not settle within 25ms'))).toBe(true)
+    await harness.client.closeSession({ sessionId: created.sessionId })
+  })
 })
 
 async function handleHttp(
   request: IncomingMessage,
   response: ServerResponse,
   seen: Array<string | undefined>,
+  options: {
+    instructions?: string
+    tools?: ReadonlyArray<{ name: string; description: string; text: string }>
+  } = {},
 ): Promise<void> {
   seen.push(request.headers.authorization)
-  const server = new ProtocolMcpServer({ name: 'http-fixture', version: '1' }, { capabilities: { tools: {} } })
-  server.registerTool('ping', { inputSchema: {}, description: 'Pong' }, async () => ({
-    content: [{ type: 'text', text: 'pong' }],
-  }))
+  const server = new ProtocolMcpServer(
+    { name: 'http-fixture', version: '1' },
+    {
+      capabilities: { tools: {} },
+      ...options.instructions === undefined ? {} : { instructions: options.instructions },
+    },
+  )
+  const tools = options.tools ?? [{ name: 'ping', description: 'Pong', text: 'pong' }]
+  for (const tool of tools) {
+    server.registerTool(tool.name, { inputSchema: {}, description: tool.description }, async () => ({
+      content: [{ type: 'text', text: tool.text }],
+    }))
+  }
   const transport = new StreamableHTTPServerTransport({})
   response.on('close', () => { void transport.close(); void server.close() })
   await server.connect(transport as Transport)

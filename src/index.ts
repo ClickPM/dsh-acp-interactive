@@ -120,6 +120,7 @@ import {
   McpConfigError,
   type SessionMcpHandle,
 } from './mcp.js'
+import { createStartupGate, LOADER_READY_TIMEOUT_MS } from './startup.js'
 import { isDelegatedSession, SubagentTracker } from './subagents.js'
 
 /** Registry id, executable name, and ACP agent name are one identifier. */
@@ -147,6 +148,8 @@ export interface AcpInteractiveConfig {
   provider?: string
   /** Model id for created agents. */
   model?: string
+  /** Optional ceiling (ms) for awaiting initial Cordis Loader startup tasks. */
+  startupReadyTimeoutMs?: number
   /** Runtime-only transport override; production uses stdio. */
   stream?: Stream
 }
@@ -155,6 +158,7 @@ export interface AcpInteractiveConfig {
 export const Config: Schema<AcpInteractiveConfig> = Schema.object({
   provider: Schema.string(),
   model: Schema.string(),
+  startupReadyTimeoutMs: Schema.number().min(0),
 })
 
 interface AgentInflight {
@@ -284,6 +288,11 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
   const pendingCommandSnapshots = new Map<SessionId, SessionRecord>()
   const sessionMcp = new WeakMap<Agent, SessionMcpHandle>()
   const delegations = new SubagentTracker(tools, (message) => { logger.warn(message) })
+  const startupGate = createStartupGate(
+    ctx,
+    config.startupReadyTimeoutMs ?? LOADER_READY_TIMEOUT_MS,
+    (message) => { logger.warn(message) },
+  )
   let closed = false
   let terminalOutputEnabled = false
   let imagePromptEnabled = false
@@ -638,6 +647,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
         const operationSignal = AbortSignal.any([start.controller.signal, signal])
         let handle: AgentHandle
         try {
+          await startupGate.wait(operationSignal)
           handle = await agents.create({
             sessionId: record.sessionId,
             meta: { cwd: record.cwd },
@@ -710,6 +720,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       }
       if (replay) validateReplayableHistory(snapshot.events)
       const operationSignal = AbortSignal.any([start.controller.signal, signal])
+      await startupGate.wait(operationSignal)
       const handle = await agents.resume({
         resumeSessionId: sessionId,
         agentOptions: agentOptions(config),
@@ -1035,6 +1046,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
             const operationSignal = AbortSignal.any([start.controller.signal, signal])
             let handle: AgentHandle
             try {
+              await startupGate.wait(operationSignal)
               handle = await agents.create({
                 sessionId,
                 meta: { cwd: params.cwd },
@@ -1459,6 +1471,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     closed = true
     const starts = [...startingSessions.values()]
     for (const start of starts) start.controller.abort(new Error('interactive ACP bridge disposed'))
+    startupGate.dispose()
     const records = [...sessions.values()]
     sessions.clear()
     pendingCommandSnapshots.clear()

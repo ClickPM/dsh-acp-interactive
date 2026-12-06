@@ -244,9 +244,12 @@
   config:
     provider: fork
     toolName: subagent_fork
-# MCP servers are not static profile plugins. The ACP bridge composes the
-# published dsh-mcp-client dynamically inside each exact agent/session scope
-# from session/new, session/load, or session/resume request configuration.
+# No MCP servers are bundled statically in this default profile. Client-provided
+# session/new, session/load, and session/resume MCP servers are composed
+# dynamically inside each exact agent/session scope via dsh-mcp-client, while
+# user-patched `- insert:` dsh-mcp-client entries from `$DSH_HOME/cordis.patch.yml`
+# mount on the root composition and are inherited by sessions and subagents
+# (shadowed per session when a client supplies the same `serverName`).
 - id: acp-interactive
   name: '../lib/index.js'
   config:

@@ -110,7 +110,7 @@ Custom deployments may instead consume only the transport export and mount it in
 - `initialize` (including hybrid v2/v1 negotiation), `session/new` (with zero-disk-residue ephemeral probes for `t3-code-provider-test` / `t3-code-provider-probe`), `session/prompt`, `session/cancel`, `session/list`, `session/load`, `session/resume`, and `session/close`.
 - Streaming text and reasoning, tool cards built from each tool's own presentation intents (generic, diff, terminal), subagent delegation cards, plans, model-generated session titles, usage, and permission requests.
 - Session configuration options — the provider/model route (per-step via `agent.model`), reasoning effort, plan mode, and Harness permission presets — all switchable in a running session.
-- Session-scoped MCP: stable ACP v1 stdio (including executable paths with spaces and preserved env) and Streamable HTTP servers in per-session Cordis roots, with deterministic `mcp__<server>__<tool>` names.
+- Session-scoped MCP: stable ACP v1 stdio (including executable paths with spaces and preserved env) and Streamable HTTP servers in per-session Cordis roots, with deterministic `mcp__<server>__<tool>` names; user-patched `- insert:` `@deepseek-ai/dsh-mcp-client` entries in `$DSH_HOME/cordis.patch.yml` are awaited before Turn 1, inherited by sessions and in-process subagents, and cleanly shadowed when a client supplies the same `serverName`.
 - A command catalog merging the session's `ctx.commands` view with the user-invocable skills discovered for its cwd; the bundled profile composes `/permission`, `/plan`, `/compact`, `/goal`, and `/feedback`.
 - Text, resource-link, and inline image prompts, and structured user questions through ACP form elicitation.
 

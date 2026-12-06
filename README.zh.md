@@ -110,7 +110,7 @@ dsh-acp-interactive --setup
 - `initialize`（含 v2/v1 混合协商）、`session/new`（对 `t3-code-provider-test` / `t3-code-provider-probe` 提供零磁盘残留探针会话）、`session/prompt`、`session/cancel`、`session/list`、`session/load`、`session/resume`、`session/close`。
 - 流式文本与 reasoning，按各工具自身展示意图（generic、diff、terminal）生成的工具卡片，subagent 委托卡片，计划，模型生成的会话标题，用量，以及审批请求。
 - Session 配置项：provider/模型 route（通过 `agent.model` 按 step 生效）、reasoning effort、plan mode 和 Harness 权限 preset，均可在运行中的 session 内切换。
-- 逐 session 归属的 MCP：稳定 ACP v1 的 stdio（支持含空格的可执行路径与显式环境变量保留）与 Streamable HTTP server，运行在逐 session 私有的 Cordis root 中，工具名为确定性的 `mcp__<server>__<tool>`。
+- 逐 session 归属的 MCP：稳定 ACP v1 的 stdio（支持含空格的可执行路径与显式环境变量保留）与 Streamable HTTP server，运行在逐 session 私有的 Cordis root 中，工具名为确定性的 `mcp__<server>__<tool>`；`$DSH_HOME/cordis.patch.yml` 中通过 `- insert:` 挂载的用户级 `@deepseek-ai/dsh-mcp-client` 会在首轮会话创建／恢复前等待就绪、由各 session 与进程内 subagent 自动继承，并在客户端显式传入同名 `serverName` 时按 session 干净遮蔽。
 - 合并精确 agent 的 `ctx.commands` 视图与按其 cwd 发现的用户可调用 skill 的命令目录；包内 profile 挂载 `/permission`、`/plan`、`/compact`、`/goal` 和 `/feedback`。
 - 文字、resource link 与内联图片 prompt，以及通过 ACP form elicitation 的结构化提问。
 
