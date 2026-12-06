@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { assertRouteCredential, assertSessionCredential, authMethodsFor } from '../src/auth.js'
+import {
+  assertRouteCredential,
+  assertSessionCredential,
+  authMethodsFor,
+  waitForCredentialsReady,
+} from '../src/auth.js'
 
 /**
  * A gate context whose strict lookup turns positive after `activeAfter` polls
@@ -113,6 +118,21 @@ describe('DeepSeek credential gate', () => {
     const routes = lookup(false, 0, true, ['deepseek-official', 'local-probe'])
     await expect(assertSessionCredential(routes, { provider: 'deepseek-official' })).resolves.toBeUndefined()
     expect(routes.calls()).toBe(0)
+  })
+
+  it('waits for a starting credentials service even when additional providers exist', async () => {
+    const starting = lookup(true, 2, true, ['deepseek-official', 'custom-route'])
+    await expect(waitForCredentialsReady(starting)).resolves.toBeUndefined()
+    expect(starting.calls()).toBe(3)
+
+    const absent = lookup(false, 0, false)
+    await expect(waitForCredentialsReady(absent)).resolves.toBeUndefined()
+    expect(absent.calls()).toBe(0)
+
+    const controller = new AbortController()
+    const pending = waitForCredentialsReady(lookup(false, Number.POSITIVE_INFINITY), controller.signal, 5_000)
+    controller.abort(new Error('cancelled'))
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   it('gates a prompt on the DeepSeek route regardless of other providers', async () => {

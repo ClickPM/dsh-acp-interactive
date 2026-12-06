@@ -10,7 +10,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionConfigOption } from '@agentclientprotocol/sdk'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import {
+  ReasoningEffortId,
+  type LlmReasoningEffortInfo,
+  type LlmResolvedModelInfo,
+} from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 
 /** ACP config id for the provider/model selector. */
@@ -48,12 +52,52 @@ export function decodeReasoningValue(value: string): ReturnType<typeof Reasoning
   }
 }
 
-/** Build the exact route's reasoning selector, retaining a restored effort the current catalog omits. */
-function reasoningConfigOption(
-  selection: ModelSelection,
-  advertised: readonly { id: ReturnType<typeof ReasoningEffortId>; name: string; description?: string }[],
-): Extract<SessionConfigOption, { type: 'select' }> {
-  const reasoningOptions = [
+/** Advertised reasoning-effort entry inside per-model ACP compat metadata. */
+export interface SessionModelReasoningOptionMeta {
+  readonly value: string
+  readonly label: string
+  readonly description?: string
+}
+
+/** Per-model reasoning-effort compat metadata carried on ACP `models.availableModels[]._meta`. */
+export interface SessionModelMeta {
+  readonly supportsReasoningEffort: boolean
+  readonly reasoningEffort?: string
+  readonly reasoningEfforts?: readonly SessionModelReasoningOptionMeta[]
+}
+
+/** Compat ACP model entry carrying per-model capability metadata alongside `configOptions`. */
+export interface SessionModelInfo {
+  readonly modelId: string
+  readonly name: string
+  readonly description?: string
+  readonly _meta?: SessionModelMeta
+}
+
+/** Compat ACP `SessionModelState` returned alongside authoritative `configOptions` on session setup. */
+export interface SessionModelState {
+  readonly currentModelId: string
+  readonly availableModels: readonly SessionModelInfo[]
+}
+
+/** Complete ACP configuration payload projected for session creation, load, and resume. */
+export interface SessionConfiguration {
+  readonly configOptions: SessionConfigOption[]
+  readonly models?: SessionModelState
+}
+
+interface ReasoningSelectOption {
+  readonly value: string
+  readonly name: string
+  readonly description?: string
+}
+
+/** Build normalized reasoning choices, preserving any restored effort omitted by the current catalog. */
+function reasoningSelectChoices(
+  advertised: readonly LlmReasoningEffortInfo[],
+  reasoningEffort?: ReturnType<typeof ReasoningEffortId>,
+): { options: ReasoningSelectOption[]; currentValue: string } {
+  const options: ReasoningSelectOption[] = [
     {
       value: DEFAULT_REASONING_VALUE,
       name: 'Default',
@@ -65,16 +109,25 @@ function reasoningConfigOption(
       ...effort.description === undefined ? {} : { description: effort.description },
     })),
   ]
-  const currentValue = selection.reasoningEffort === undefined
+  const currentValue = reasoningEffort === undefined
     ? DEFAULT_REASONING_VALUE
-    : encodeReasoningValue(selection.reasoningEffort)
-  if (!reasoningOptions.some(option => option.value === currentValue)) {
-    reasoningOptions.push({
+    : encodeReasoningValue(reasoningEffort)
+  if (!options.some(option => option.value === currentValue)) {
+    options.push({
       value: currentValue,
-      name: selection.reasoningEffort as string,
+      name: reasoningEffort as string,
       description: 'Current effort; the model no longer advertises this value.',
     })
   }
+  return { options, currentValue }
+}
+
+/** Build the exact route's reasoning selector, retaining a restored effort the current catalog omits. */
+function reasoningConfigOption(
+  selection: ModelSelection,
+  advertised: readonly LlmReasoningEffortInfo[],
+): Extract<SessionConfigOption, { type: 'select' }> {
+  const { options, currentValue } = reasoningSelectChoices(advertised, selection.reasoningEffort)
   return {
     type: 'select',
     id: REASONING_CONFIG_ID,
@@ -82,8 +135,29 @@ function reasoningConfigOption(
     description: 'Reasoning effort used by the next step that enters prompt assembly.',
     category: 'thought_level',
     currentValue,
-    options: reasoningOptions,
+    options,
   }
+}
+
+/** Project one model's per-model reasoning metadata for clients that read compat `models[]._meta`. */
+function modelReasoningMeta(
+  resolved: LlmResolvedModelInfo | undefined,
+  activeEffort?: ReturnType<typeof ReasoningEffortId>,
+): SessionModelMeta | undefined {
+  if (resolved?.reasoning !== undefined || activeEffort !== undefined) {
+    const { options, currentValue } = reasoningSelectChoices(resolved?.reasoning?.efforts ?? [], activeEffort)
+    return {
+      supportsReasoningEffort: true,
+      reasoningEffort: currentValue,
+      reasoningEfforts: options.map(({ value, name, description }) => ({
+        value,
+        label: name,
+        ...description === undefined ? {} : { description },
+      })),
+    }
+  }
+  if (resolved !== undefined) return { supportsReasoningEffort: false }
+  return undefined
 }
 
 /** Read face of the optional permission-presets service used by this transport. */
@@ -139,6 +213,157 @@ export function decodeModelValue(value: string): { provider: string; model: stri
   }
 }
 
+interface CatalogModelOption {
+  readonly value: string
+  readonly name: string
+  readonly description?: string
+}
+
+interface CatalogModelEntry {
+  readonly provider: string
+  readonly model: string
+  readonly option: CatalogModelOption
+}
+
+interface CatalogProviderGroup {
+  readonly group: string
+  readonly name: string
+  readonly options: CatalogModelOption[]
+}
+
+interface ModelCatalog {
+  readonly groups: CatalogProviderGroup[]
+  readonly entries: CatalogModelEntry[]
+  readonly currentValue: string | undefined
+}
+
+async function collectModelCatalog(
+  ctx: Context,
+  selection: ModelSelection | undefined,
+): Promise<ModelCatalog> {
+  const providerCatalogs = (await Promise.all(ctx.llm.listProviders().map(async (provider) => {
+    try {
+      const models = await ctx.llm.listModels(provider.id)
+      if (models.length === 0) return undefined
+      const entries: CatalogModelEntry[] = models.map(model => ({
+        provider: provider.id,
+        model: model.id,
+        option: {
+          value: encodeModelValue(provider.id, model.id),
+          name: model.name,
+          ...model.description === undefined ? {} : { description: model.description },
+        },
+      }))
+      return {
+        entries,
+        group: {
+          group: provider.id,
+          name: provider.name,
+          options: entries.map(entry => entry.option),
+        } satisfies CatalogProviderGroup,
+      }
+    } catch (error: unknown) {
+      ctx.logger.warn(`acp-interactive: model catalog unavailable for provider ${provider.id}: ${String(error)}`)
+      return undefined
+    }
+  }))).filter(item => item !== undefined)
+
+  const groups = providerCatalogs.map(item => item.group)
+  const entries = providerCatalogs.flatMap(item => item.entries)
+  if (selection === undefined) {
+    return { groups, entries, currentValue: undefined }
+  }
+  const currentValue = encodeModelValue(selection.provider, selection.model)
+  if (!entries.some(entry => entry.option.value === currentValue)) {
+    const currentOption: CatalogModelOption = {
+      value: currentValue,
+      name: selection.model,
+      description: 'Current route; the provider catalog does not advertise this model.',
+    }
+    entries.push({ provider: selection.provider, model: selection.model, option: currentOption })
+    const providerGroup = groups.find(group => group.group === selection.provider)
+    if (providerGroup === undefined) {
+      groups.push({ group: selection.provider, name: selection.provider, options: [currentOption] })
+    } else {
+      providerGroup.options.push(currentOption)
+    }
+  }
+  return { groups, entries, currentValue }
+}
+
+function permissionConfigOption(
+  ctx: Context,
+  target: Agent | Session,
+): SessionConfigOption | undefined {
+  const permissions = permissionDirectory(ctx)
+  if (permissions === undefined || permissions.names.length === 0) return undefined
+  const session = 'session' in target ? target.session : target
+  const currentValue = permissions.current(session)
+  const presetNames = [
+    ...permissions.names,
+    ...permissions.names.includes(currentValue) ? [] : [currentValue],
+  ]
+  return {
+    type: 'select',
+    id: PERMISSION_CONFIG_ID,
+    name: 'Permission',
+    description: 'Sandbox mode and approval policy for later tool calls.',
+    category: '_permission',
+    currentValue,
+    options: presetNames.map((name) => {
+      const option = permissions.optionOf(name)
+      return {
+        value: option.value,
+        name: option.name,
+        ...option.description === undefined ? {} : { description: option.description },
+      }
+    }),
+  }
+}
+
+async function resolveRouteInfo(
+  ctx: Context,
+  provider: string,
+  model: string,
+  warnOnError: boolean,
+): Promise<LlmResolvedModelInfo | undefined> {
+  try {
+    return await ctx.llm.resolveModelInfo(provider, model)
+  } catch (error: unknown) {
+    if (warnOnError) {
+      ctx.logger.warn(`acp-interactive: reasoning catalog unavailable for ${provider}/${model}: ${String(error)}`)
+    }
+    return undefined
+  }
+}
+
+function buildConfigOptions(
+  ctx: Context,
+  target: Agent | Session,
+  selection: ModelSelection | undefined,
+  catalog: ModelCatalog,
+  activeResolved: LlmResolvedModelInfo | undefined,
+): SessionConfigOption[] {
+  const options: SessionConfigOption[] = []
+  if (selection !== undefined) {
+    options.push({
+      type: 'select',
+      id: MODEL_CONFIG_ID,
+      name: 'Model',
+      description: 'Provider and model used by the next step that enters prompt assembly.',
+      category: 'model',
+      currentValue: catalog.currentValue as string,
+      options: catalog.groups,
+    })
+    if (activeResolved?.reasoning !== undefined || selection.reasoningEffort !== undefined) {
+      options.push(reasoningConfigOption(selection, activeResolved?.reasoning?.efforts ?? []))
+    }
+  }
+  const permission = permissionConfigOption(ctx, target)
+  if (permission !== undefined) options.push(permission)
+  return options
+}
+
 /**
  * Build the complete ACP configuration list for one live session. Catalog
  * failures remove only their provider group; the selected route remains a
@@ -153,90 +378,54 @@ export async function sessionConfigOptions(
   target: Agent | Session,
   selection: ModelSelection | undefined,
 ): Promise<SessionConfigOption[]> {
-  const groups = (await Promise.all(ctx.llm.listProviders().map(async (provider) => {
-    try {
-      const models = await ctx.llm.listModels(provider.id)
-      return models.length === 0 ? undefined : {
-        group: provider.id,
-        name: provider.name,
-        options: models.map(model => ({
-          value: encodeModelValue(provider.id, model.id),
-          name: model.name,
-          ...model.description === undefined ? {} : { description: model.description },
-        })),
-      }
-    } catch (error: unknown) {
-      ctx.logger.warn(`acp-interactive: model catalog unavailable for provider ${provider.id}: ${String(error)}`)
-      return undefined
-    }
-  }))).filter(group => group !== undefined)
+  const catalog = await collectModelCatalog(ctx, selection)
+  const activeResolved = selection === undefined
+    ? undefined
+    : await resolveRouteInfo(ctx, selection.provider, selection.model, true)
+  return buildConfigOptions(ctx, target, selection, catalog, activeResolved)
+}
 
-  const options: SessionConfigOption[] = []
-  if (selection !== undefined) {
-    const currentValue = encodeModelValue(selection.provider, selection.model)
-    const currentAdvertised = groups.some(group => group.options.some(option => option.value === currentValue))
-    if (!currentAdvertised) {
-      const currentOption = {
-        value: currentValue,
-        name: selection.model,
-        description: 'Current route; the provider catalog does not advertise this model.',
-      }
-      const providerGroup = groups.find(group => group.group === selection.provider)
-      if (providerGroup === undefined) {
-        groups.push({ group: selection.provider, name: selection.provider, options: [currentOption] })
-      } else {
-        providerGroup.options.push(currentOption)
-      }
-    }
-    options.push({
-      type: 'select',
-      id: MODEL_CONFIG_ID,
-      name: 'Model',
-      description: 'Provider and model used by the next step that enters prompt assembly.',
-      category: 'model',
-      currentValue,
-      options: groups,
-    })
-
-    try {
-      const model = await ctx.llm.resolveModelInfo(selection.provider, selection.model)
-      if (model.reasoning !== undefined) {
-        options.push(reasoningConfigOption(selection, model.reasoning.efforts))
-      } else if (selection.reasoningEffort !== undefined) {
-        options.push(reasoningConfigOption(selection, []))
-      }
-    } catch (error: unknown) {
-      ctx.logger.warn(`acp-interactive: reasoning catalog unavailable for ${selection.provider}/${selection.model}: ${String(error)}`)
-      if (selection.reasoningEffort !== undefined) options.push(reasoningConfigOption(selection, []))
-    }
+/**
+ * Build the initial session setup configuration, including compat `models`
+ * per-model reasoning metadata alongside authoritative `configOptions`.
+ * @param ctx - context carrying the LLM registry and optional permission presets.
+ * @param target - live agent or prepared session whose permission state is projected.
+ * @param selection - model route selected for the next assembled step.
+ * @returns complete `configOptions` plus optional `models` (`SessionModelState`).
+ */
+export async function sessionConfiguration(
+  ctx: Context,
+  target: Agent | Session,
+  selection: ModelSelection | undefined,
+): Promise<SessionConfiguration> {
+  const catalog = await collectModelCatalog(ctx, selection)
+  if (selection === undefined) {
+    return { configOptions: buildConfigOptions(ctx, target, undefined, catalog, undefined) }
   }
-
-  const permissions = permissionDirectory(ctx)
-  if (permissions !== undefined && permissions.names.length > 0) {
-    const session = 'session' in target ? target.session : target
-    const currentValue = permissions.current(session)
-    const presetNames = [
-      ...permissions.names,
-      ...permissions.names.includes(currentValue) ? [] : [currentValue],
-    ]
-    options.push({
-      type: 'select',
-      id: PERMISSION_CONFIG_ID,
-      name: 'Permission',
-      description: 'Sandbox mode and approval policy for later tool calls.',
-      category: '_permission',
-      currentValue,
-      options: presetNames.map((name) => {
-        const option = permissions.optionOf(name)
-        return {
-          value: option.value,
-          name: option.name,
-          ...option.description === undefined ? {} : { description: option.description },
-        }
-      }),
-    })
+  const currentValue = catalog.currentValue as string
+  let activeResolved: LlmResolvedModelInfo | undefined
+  const resolvedEntries = await Promise.all(catalog.entries.map(async (entry) => {
+    const isCurrent = entry.option.value === currentValue
+    const resolved = await resolveRouteInfo(ctx, entry.provider, entry.model, isCurrent)
+    if (isCurrent) activeResolved = resolved
+    return { entry, resolved, isCurrent }
+  }))
+  const availableModels: SessionModelInfo[] = resolvedEntries.map(({ entry, resolved, isCurrent }) => {
+    const meta = modelReasoningMeta(resolved, isCurrent ? selection.reasoningEffort : undefined)
+    return {
+      modelId: entry.option.value,
+      name: entry.option.name,
+      ...entry.option.description === undefined ? {} : { description: entry.option.description },
+      ...meta === undefined ? {} : { _meta: meta },
+    }
+  })
+  return {
+    configOptions: buildConfigOptions(ctx, target, selection, catalog, activeResolved),
+    models: {
+      currentModelId: currentValue,
+      availableModels,
+    },
   }
-  return options
 }
 
 /**

@@ -114,6 +114,18 @@ async function activeCredentials(
 }
 
 /**
+ * Wait for a composed credentials service that is still starting so provider
+ * catalogs read the loaded credential document instead of an unready store.
+ */
+export async function waitForCredentialsReady(
+  ctx: CredentialsLookup,
+  signal?: AbortSignal,
+  readyTimeoutMs = CREDENTIALS_READY_TIMEOUT_MS,
+): Promise<void> {
+  await activeCredentials(ctx, signal, readyTimeoutMs)
+}
+
+/**
  * Reject `session/new` with the ACP `auth_required` error while the
  * composition's default route is the official DeepSeek provider and its key
  * is not configured. Clients render `authMethods` only on that error, so

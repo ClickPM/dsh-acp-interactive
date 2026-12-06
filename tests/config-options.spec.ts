@@ -15,6 +15,7 @@ import {
   PERMISSION_CONFIG_ID,
   REASONING_CONFIG_ID,
   sessionConfigOptions,
+  sessionConfiguration,
 } from '../src/config-options.js'
 
 function fixture(options: {
@@ -214,5 +215,168 @@ describe('interactive ACP configuration projection', () => {
       currentValue: 'custom',
       options: [expect.objectContaining({ value: 'safe' }), expect.objectContaining({ value: 'custom' })],
     })])
+  })
+
+  it('projects per-model compat reasoning metadata for active, non-active, non-reasoning, and unresolvable models', async () => {
+    const low = ReasoningEffortId('low')
+    const high = ReasoningEffortId('high')
+    const max = ReasoningEffortId('max')
+    const { ctx, agent, warnings } = fixture({
+      providers: [
+        { id: 'p', name: 'Primary' },
+        { id: 'q', name: 'Secondary' },
+      ],
+      models: {
+        p: [
+          {
+            provider: 'p',
+            id: 'active-reasoning',
+            name: 'Active Reasoning',
+            description: 'Default route',
+            reasoning: {
+              efforts: [
+                { id: low, name: 'Low' },
+                { id: high, name: 'High', description: 'Balanced reasoning' },
+              ],
+            },
+          },
+          {
+            provider: 'p',
+            id: 'no-reasoning',
+            name: 'No Reasoning',
+          },
+        ],
+        q: [
+          {
+            provider: 'q',
+            id: 'other-reasoning',
+            name: 'Other Reasoning',
+            reasoning: { efforts: [{ id: max, name: 'Max' }] },
+          },
+          {
+            provider: 'q',
+            id: 'unresolvable',
+            name: 'Unresolvable',
+          },
+        ],
+      },
+      permission: { names: ['safe'], current: 'safe' },
+    })
+    const baseResolve = ctx.llm.resolveModelInfo.bind(ctx.llm)
+    ctx.llm.resolveModelInfo = (provider: string, model: string) => {
+      if (provider === 'q' && model === 'unresolvable') {
+        return Promise.reject(new Error('non-active route unavailable'))
+      }
+      return baseResolve(provider, model)
+    }
+
+    const setup = await sessionConfiguration(ctx, agent, {
+      provider: 'p',
+      model: 'active-reasoning',
+      reasoningEffort: high,
+    })
+    expect(warnings).toEqual([])
+    expect(setup.configOptions).toContainEqual(expect.objectContaining({
+      id: REASONING_CONFIG_ID,
+      category: 'thought_level',
+      currentValue: 'effort:high',
+    }))
+    expect(setup.models).toEqual({
+      currentModelId: 'p:active-reasoning',
+      availableModels: [
+        {
+          modelId: 'p:active-reasoning',
+          name: 'Active Reasoning',
+          description: 'Default route',
+          _meta: {
+            supportsReasoningEffort: true,
+            reasoningEffort: 'effort:high',
+            reasoningEfforts: [
+              {
+                value: 'default',
+                label: 'Default',
+                description: 'Use the adapter or provider default for this model.',
+              },
+              { value: 'effort:low', label: 'Low' },
+              { value: 'effort:high', label: 'High', description: 'Balanced reasoning' },
+            ],
+          },
+        },
+        {
+          modelId: 'p:no-reasoning',
+          name: 'No Reasoning',
+          _meta: { supportsReasoningEffort: false },
+        },
+        {
+          modelId: 'q:other-reasoning',
+          name: 'Other Reasoning',
+          _meta: {
+            supportsReasoningEffort: true,
+            reasoningEffort: 'default',
+            reasoningEfforts: [
+              {
+                value: 'default',
+                label: 'Default',
+                description: 'Use the adapter or provider default for this model.',
+              },
+              { value: 'effort:max', label: 'Max' },
+            ],
+          },
+        },
+        {
+          modelId: 'q:unresolvable',
+          name: 'Unresolvable',
+        },
+      ],
+    })
+  })
+
+  it('preserves a restored active effort in compat models metadata when active resolution lacks or fails reasoning metadata', async () => {
+    const remembered = ReasoningEffortId('remembered')
+    const plain = fixture({
+      providers: [{ id: 'p', name: 'Provider' }],
+      models: { p: [{ provider: 'p', id: 'plain', name: 'Plain Model' }] },
+    })
+    const plainSetup = await sessionConfiguration(plain.ctx, plain.agent, {
+      provider: 'p',
+      model: 'plain',
+      reasoningEffort: remembered,
+    })
+    expect(plainSetup.models?.availableModels[0]?._meta).toEqual({
+      supportsReasoningEffort: true,
+      reasoningEffort: 'effort:remembered',
+      reasoningEfforts: [
+        {
+          value: 'default',
+          label: 'Default',
+          description: 'Use the adapter or provider default for this model.',
+        },
+        {
+          value: 'effort:remembered',
+          label: 'remembered',
+          description: 'Current effort; the model no longer advertises this value.',
+        },
+      ],
+    })
+
+    const failing = fixture({
+      providers: [{ id: 'p', name: 'Provider' }],
+      models: { p: new Error('catalog offline') },
+    })
+    const failingSetup = await sessionConfiguration(failing.ctx, failing.agent, {
+      provider: 'p',
+      model: 'offline',
+      reasoningEffort: remembered,
+    })
+    expect(failing.warnings).toEqual([
+      expect.stringContaining('catalog offline'),
+      expect.stringContaining('reasoning catalog unavailable for p/offline'),
+    ])
+    expect(failingSetup.models?.currentModelId).toBe('p:offline')
+    expect(failingSetup.models?.availableModels[0]?._meta?.reasoningEffort).toBe('effort:remembered')
+
+    const empty = await sessionConfiguration(plain.ctx, plain.agent, undefined)
+    expect(empty.models).toBeUndefined()
+    expect(empty.configOptions).toEqual([])
   })
 })

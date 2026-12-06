@@ -73,7 +73,12 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-tools'
 import { isUserInvocable } from '@deepseek-ai/dsh-skill'
-import { assertRouteCredential, assertSessionCredential, authMethodsFor } from './auth.js'
+import {
+  assertRouteCredential,
+  assertSessionCredential,
+  authMethodsFor,
+  waitForCredentialsReady,
+} from './auth.js'
 import {
   admitPrompt,
   admittedCommandText,
@@ -92,6 +97,9 @@ import {
   REASONING_CONFIG_ID,
   permissionDirectory,
   sessionConfigOptions,
+  sessionConfiguration,
+  type SessionConfiguration,
+  type SessionModelState,
 } from './config-options.js'
 import { acpQuestionAnswerer } from './elicitation.js'
 import {
@@ -239,13 +247,17 @@ type HybridInitializeRequest = InitializeRequest & {
   info?: { name?: string; title?: string | null; version?: string } | null
 }
 
+type CompatNewSessionResponse = NewSessionResponse & { models?: SessionModelState }
+type CompatLoadSessionResponse = LoadSessionResponse & { models?: SessionModelState }
+type CompatResumeSessionResponse = ResumeSessionResponse & { models?: SessionModelState }
+
 interface BridgeHandlers {
   initialize(params: HybridInitializeRequest): Promise<InitializeResponse>
   authenticate(params: AuthenticateRequest): Promise<void>
-  newSession(params: NewSessionRequest, signal: AbortSignal): Promise<NewSessionResponse>
+  newSession(params: NewSessionRequest, signal: AbortSignal): Promise<CompatNewSessionResponse>
   listSessions(params: ListSessionsRequest, signal: AbortSignal): Promise<ListSessionsResponse>
-  loadSession(params: LoadSessionRequest, signal: AbortSignal): Promise<LoadSessionResponse>
-  resumeSession(params: ResumeSessionRequest, signal: AbortSignal): Promise<ResumeSessionResponse>
+  loadSession(params: LoadSessionRequest, signal: AbortSignal): Promise<CompatLoadSessionResponse>
+  resumeSession(params: ResumeSessionRequest, signal: AbortSignal): Promise<CompatResumeSessionResponse>
   closeSession(params: CloseSessionRequest, signal: AbortSignal): Promise<CloseSessionResponse>
   setSessionConfigOption(
     params: SetSessionConfigOptionRequest,
@@ -456,14 +468,43 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     record.agent?.model.current() ?? fallbackSelection(config)
   )
 
-  const configOptions = async (record: SessionRecord): Promise<SessionConfigOption[]> => {
-    const options = await sessionConfigOptions(
+  const filterConfigOptions = (options: SessionConfigOption[]): SessionConfigOption[] => (
+    booleanConfigEnabled ? options : options.filter(option => option.type !== 'boolean')
+  )
+
+  const configOptions = async (record: SessionRecord, signal?: AbortSignal): Promise<SessionConfigOption[]> => {
+    await waitForCredentialsReady(ctx, signal)
+    return filterConfigOptions(await sessionConfigOptions(
+      ctx,
+      record.agent ?? record.session,
+      currentSelection(record),
+    ))
+  }
+
+  const sessionSetupConfig = async (
+    record: SessionRecord,
+    signal?: AbortSignal,
+  ): Promise<SessionConfiguration> => {
+    await waitForCredentialsReady(ctx, signal)
+    const setup = await sessionConfiguration(
       ctx,
       record.agent ?? record.session,
       currentSelection(record),
     )
-    return booleanConfigEnabled ? options : options.filter(option => option.type !== 'boolean')
+    return {
+      ...setup,
+      configOptions: filterConfigOptions(setup.configOptions),
+    }
   }
+
+  const sessionSetupResponse = (
+    setup: SessionConfiguration,
+    modes: SessionModeState | undefined,
+  ): CompatLoadSessionResponse => ({
+    configOptions: setup.configOptions,
+    ...setup.models === undefined ? {} : { models: setup.models },
+    ...modes === undefined ? {} : { modes },
+  })
 
   const modeState = (record: SessionRecord): SessionModeState | undefined => {
     const modes = sessionModes(ctx, record.agent ?? record.session)
@@ -973,6 +1014,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
         assertOpen()
         validateSessionParams(params)
         const mcpConfigs = validateMcpServers(params.mcpServers, params.cwd)
+        await waitForCredentialsReady(ctx, signal)
         await assertSessionCredential(ctx, config, signal)
         signal.throwIfAborted()
         const sessionId = SessionId(randomUUID())
@@ -1021,10 +1063,10 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
         pendingCommandSnapshots.set(sessionId, record)
         try {
           const modes = modeState(record)
+          const setup = await serializeConfig(record, () => sessionSetupConfig(record, signal))
           return {
             sessionId,
-            configOptions: await serializeConfig(record, () => configOptions(record)),
-            ...modes === undefined ? {} : { modes },
+            ...sessionSetupResponse(setup, modes),
           }
         } catch (error: unknown) {
           await closeRecord(record)
@@ -1065,29 +1107,27 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
         }
       },
 
-      async loadSession(params: LoadSessionRequest, signal: AbortSignal): Promise<LoadSessionResponse> {
+      async loadSession(params: LoadSessionRequest, signal: AbortSignal): Promise<CompatLoadSessionResponse> {
         const { record, events } = await resumeRecord(params, true, signal)
         try {
-          const initialConfig = serializeConfig(record, () => configOptions(record))
+          const initialConfig = serializeConfig(record, () => sessionSetupConfig(record, signal))
           for (const update of await replayHistory(ctx, record, events)) notify(record, update)
           await refreshCommands(record)
-          const [options] = await Promise.all([initialConfig, record.outputTail])
-          const modes = modeState(record)
-          return { configOptions: options, ...modes === undefined ? {} : { modes } }
+          const [setup] = await Promise.all([initialConfig, record.outputTail])
+          return sessionSetupResponse(setup, modeState(record))
         } catch (error: unknown) {
           await closeRecord(record)
           throw internalError(`session history projection failed: ${errorChain(error)}`)
         }
       },
 
-      async resumeSession(params: ResumeSessionRequest, signal: AbortSignal): Promise<ResumeSessionResponse> {
+      async resumeSession(params: ResumeSessionRequest, signal: AbortSignal): Promise<CompatResumeSessionResponse> {
         const { record } = await resumeRecord(params, false, signal)
         try {
-          const initialConfig = serializeConfig(record, () => configOptions(record))
+          const initialConfig = serializeConfig(record, () => sessionSetupConfig(record, signal))
           await refreshCommands(record)
-          const [options] = await Promise.all([initialConfig, record.outputTail])
-          const modes = modeState(record)
-          return { configOptions: options, ...modes === undefined ? {} : { modes } }
+          const [setup] = await Promise.all([initialConfig, record.outputTail])
+          return sessionSetupResponse(setup, modeState(record))
         } catch (error: unknown) {
           await closeRecord(record)
           throw internalError(`session resume failed: ${errorChain(error)}`)
@@ -1127,7 +1167,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
           if (record.closing !== undefined) throw invalidParams(`session is closing: ${record.sessionId}`)
           if (params.configId === MODEL_CONFIG_ID) {
             if (typeof params.value !== 'string') throw invalidParams('model configuration requires a select value')
-            const available = await configOptions(record)
+            const available = await configOptions(record, signal)
             if (!hasModelValue(available, params.value)) throw invalidParams(`unknown model selection: ${params.value}`)
             let route: { provider: string; model: string }
             try {
@@ -1149,7 +1189,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
             }
           } else if (params.configId === REASONING_CONFIG_ID) {
             if (typeof params.value !== 'string') throw invalidParams('reasoning configuration requires a select value')
-            const available = await configOptions(record)
+            const available = await configOptions(record, signal)
             if (!hasReasoningValue(available, params.value)) {
               throw invalidParams(`unknown reasoning effort: ${params.value}`)
             }
@@ -1205,7 +1245,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
           } else {
             throw invalidParams(`unknown session configuration option: ${params.configId}`)
           }
-          return { configOptions: await configOptions(record) }
+          return { configOptions: await configOptions(record, signal) }
         })
       },
 

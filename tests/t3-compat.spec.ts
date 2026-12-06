@@ -233,6 +233,7 @@ describe('T3 Code ACP integration compatibility', () => {
       textResponse('bridge done'),
     ])
     await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+    const ambientEndpoint = process.env.T3_ACP_MCP_ENDPOINT
     const created = await harness.client.newSession({
       cwd: root,
       mcpServers: [{
@@ -245,7 +246,7 @@ describe('T3 Code ACP integration compatibility', () => {
         ],
       }],
     })
-    expect(process.env.T3_ACP_MCP_ENDPOINT).toBeUndefined()
+    expect(process.env.T3_ACP_MCP_ENDPOINT).toBe(ambientEndpoint)
     await expect(harness.client.prompt({
       sessionId: created.sessionId,
       prompt: [{ type: 'text', text: 'call bridge' }],
@@ -522,5 +523,329 @@ describe('T3 Code ACP integration compatibility', () => {
     })).resolves.toEqual({ stopReason: 'end_turn' })
     expect(saveSpy).toHaveBeenCalledTimes(1)
     expect(splitAdapter.requests[0]?.messages.at(-1)?.content[0]).toMatchObject({ type: 'image' })
+  })
+
+  it('waits for local credentials load before building pipelined session/new models when llm-pi-ai routes are configured', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-t3-pipelined-'))
+    roots.push(root)
+    const home = join(root, '.dsh')
+    const sessions = join(root, 'sessions')
+    const workspace = join(root, 'workspace')
+    await Promise.all([mkdir(home), mkdir(sessions), mkdir(workspace)])
+
+    // Point DeepSeek official /models listing to a tiny local HTTP stub so offline/TUN delays never flake.
+    const apiServer = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'deepseek-flash' }, { id: 'deepseek-v4-pro' }] }))
+    })
+    await new Promise<void>(r => apiServer.listen(0, '127.0.0.1', r))
+    const apiAddr = apiServer.address() as { port: number }
+
+    await writeFile(
+      join(home, '.credentials.yaml'),
+      [
+        'version: 1',
+        'refs:',
+        '  DEEPSEEK_API_KEY: sk-test-official-key',
+        '  CUSTOM_TEST_KEY: sk-test-custom-route-key',
+        '',
+      ].join('\n'),
+      { mode: 0o600 },
+    )
+    await chmod(join(home, '.credentials.yaml'), 0o600)
+
+    await writeFile(
+      join(home, 'cordis.patch.yml'),
+      [
+        '- id: llm-pi-ai',
+        '  name: "@deepseek-ai/dsh-llm-pi-ai"',
+        '  config:',
+        '    providers:',
+        '      custom-gateway:',
+        '        displayName: Custom Gateway',
+        '        api: openai-completions',
+        '        baseURL: http://127.0.0.1:1/v1',
+        '        apiKeyEnv: CUSTOM_TEST_KEY',
+        '        models:',
+        '          - id: custom-model-a',
+        '            name: Custom Model A',
+        '            contextWindow: 128000',
+        '            maxTokens: 16384',
+        '            input: [text, image]',
+        '            reasoningEfforts:',
+        '              low: low',
+        '              high: high',
+        '              max: max',
+        '          - id: custom-model-b',
+        '            name: Custom Model B',
+        '            contextWindow: 128000',
+        '            maxTokens: 16384',
+        '            input: [text]',
+        '',
+      ].join('\n'),
+    )
+
+    const child = spawn(process.execPath, [BIN_PATH], {
+      cwd: workspace,
+      env: {
+        ...process.env,
+        DSH_HOME: home,
+        DSH_ACP_SESSIONS_ROOT: sessions,
+        DEEPSEEK_BASE_URL: `http://127.0.0.1:${apiAddr.port}`,
+        DEEPSEEK_API_KEY: undefined,
+        CUSTOM_TEST_KEY: undefined,
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    const rl = createInterface({ input: child.stdout })
+    const messages: Array<Record<string, unknown>> = []
+    rl.on('line', (line) => {
+      messages.push(JSON.parse(line) as Record<string, unknown>)
+    })
+
+    try {
+      // Pipeline initialize and session/new back-to-back without waiting between them.
+      child.stdin.write(`${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: 2,
+          clientCapabilities: { auth: { terminal: true } },
+          clientInfo: { name: 't3-code-provider-test', version: '0.0.0' },
+        },
+      })}\n${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'session/new',
+        params: { cwd: workspace, mcpServers: [] },
+      })}\n`)
+
+      await vi.waitFor(() => {
+        expect(messages.some(msg => msg.id === 2)).toBe(true)
+      }, { timeout: 15_000 })
+
+      const created = messages.find(msg => msg.id === 2) as {
+        result?: {
+          sessionId: string
+          configOptions?: Array<{ id: string; currentValue?: string; options: Array<{ group: string; options: unknown[] }> }>
+          models?: {
+            currentModelId: string
+            availableModels: Array<{
+              modelId: string
+              name: string
+              _meta?: {
+                supportsReasoningEffort: boolean
+                reasoningEffort?: string
+                reasoningEfforts?: Array<{ value: string; label: string; description?: string }>
+              }
+            }>
+          }
+        }
+      }
+      const modelOption = created.result?.configOptions?.find(option => option.id === 'model')
+      expect(modelOption?.options).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          group: 'deepseek-official',
+          options: expect.arrayContaining([
+            expect.objectContaining({ value: 'deepseek-official:deepseek-flash' }),
+            expect.objectContaining({ value: 'deepseek-official:deepseek-v4-pro' }),
+          ]),
+        }),
+        expect.objectContaining({
+          group: 'custom-gateway',
+          options: expect.arrayContaining([
+            expect.objectContaining({ value: 'custom-gateway:custom-model-a' }),
+            expect.objectContaining({ value: 'custom-gateway:custom-model-b' }),
+          ]),
+        }),
+      ]))
+      expect(created.result?.models?.currentModelId).toBe('deepseek-official:deepseek-v4-pro')
+      expect(created.result?.models?.availableModels).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          modelId: 'deepseek-official:deepseek-v4-pro',
+          _meta: expect.objectContaining({
+            supportsReasoningEffort: true,
+            reasoningEffort: 'default',
+            reasoningEfforts: expect.arrayContaining([
+              expect.objectContaining({ value: 'default' }),
+              expect.objectContaining({ value: 'effort:off' }),
+              expect.objectContaining({ value: 'effort:low' }),
+              expect.objectContaining({ value: 'effort:high' }),
+              expect.objectContaining({ value: 'effort:max' }),
+            ]),
+          }),
+        }),
+        expect.objectContaining({
+          modelId: 'deepseek-official:deepseek-flash',
+          _meta: expect.objectContaining({
+            supportsReasoningEffort: true,
+            reasoningEffort: 'default',
+            reasoningEfforts: expect.arrayContaining([
+              expect.objectContaining({ value: 'default' }),
+              expect.objectContaining({ value: 'effort:low' }),
+              expect.objectContaining({ value: 'effort:high' }),
+              expect.objectContaining({ value: 'effort:max' }),
+            ]),
+          }),
+        }),
+        expect.objectContaining({
+          modelId: 'custom-gateway:custom-model-a',
+          _meta: expect.objectContaining({
+            supportsReasoningEffort: true,
+            reasoningEffort: 'default',
+            reasoningEfforts: [
+              expect.objectContaining({ value: 'default', label: 'Default' }),
+              expect.objectContaining({ value: 'effort:low', label: 'Low' }),
+              expect.objectContaining({ value: 'effort:high', label: 'High' }),
+              expect.objectContaining({ value: 'effort:max', label: 'Max' }),
+            ],
+          }),
+        }),
+        expect.objectContaining({
+          modelId: 'custom-gateway:custom-model-b',
+          _meta: { supportsReasoningEffort: false },
+        }),
+      ]))
+
+      child.stdin.write(`${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'session/close',
+        params: { sessionId: created.result!.sessionId },
+      })}\n`)
+      await vi.waitFor(() => {
+        expect(messages.some(msg => msg.id === 3)).toBe(true)
+      }, { timeout: 5_000 })
+      expect(await listFilesRecursive(sessions)).toEqual([])
+
+      // Exercise switching to custom-gateway:custom-model-a and setting reasoning_effort on a live session.
+      child.stdin.write(`${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'session/new',
+        params: { cwd: workspace, mcpServers: [] },
+      })}\n`)
+      await vi.waitFor(() => {
+        expect(messages.some(msg => msg.id === 4)).toBe(true)
+      }, { timeout: 5_000 })
+      const liveSession = (messages.find(msg => msg.id === 4) as { result: { sessionId: string } }).result.sessionId
+
+      child.stdin.write(`${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'session/set_config_option',
+        params: { sessionId: liveSession, configId: 'model', value: 'custom-gateway:custom-model-a' },
+      })}\n${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'session/set_config_option',
+        params: { sessionId: liveSession, configId: 'reasoning_effort', value: 'effort:high' },
+      })}\n`)
+      await vi.waitFor(() => {
+        expect(messages.some(msg => msg.id === 6)).toBe(true)
+      }, { timeout: 5_000 })
+      const updated = messages.find(msg => msg.id === 6) as {
+        result?: { configOptions?: Array<{ id: string; currentValue?: string }> }
+      }
+      expect(updated.result?.configOptions).toContainEqual(expect.objectContaining({
+        id: 'model',
+        currentValue: 'custom-gateway:custom-model-a',
+      }))
+      expect(updated.result?.configOptions).toContainEqual(expect.objectContaining({
+        id: 'reasoning_effort',
+        currentValue: 'effort:high',
+      }))
+
+      child.stdin.write(`${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'session/close',
+        params: { sessionId: liveSession },
+      })}\n`)
+      await vi.waitFor(() => {
+        expect(messages.some(msg => msg.id === 7)).toBe(true)
+      }, { timeout: 5_000 })
+    } finally {
+      child.kill('SIGTERM')
+      await new Promise<void>(r => child.once('close', () => r()))
+      await new Promise<void>(r => apiServer.close(() => r()))
+    }
+  })
+
+  it('returns compat models with per-model reasoning metadata from loadSession and resumeSession', async () => {
+    harness = await makeHarness([textResponse('seeded')])
+    class ReasoningSplitAdapter extends LlmAdapter {
+      override listModels(provider: string) {
+        return Promise.resolve([
+          { provider, id: 'plain', name: 'Plain' },
+          { provider, id: 'thinking', name: 'Thinking' },
+        ])
+      }
+      override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+        return Promise.resolve({
+          provider,
+          id: model,
+          name: model === 'thinking' ? 'Thinking' : 'Plain',
+          context: { contextWindow: 64_000 },
+          ...model === 'thinking'
+            ? { reasoning: { efforts: [{ id: 'high' as never, name: 'High' }] } }
+            : {},
+        })
+      }
+      async * stream(): AsyncIterable<StreamChunk> {
+        for (const chunk of textResponse('unused')) yield chunk
+      }
+    }
+    harness.ctx.llm.registerAdapter(['split'], new ReasoningSplitAdapter())
+    await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+
+    const created = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
+    await harness.client.prompt({
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'seed' }],
+    })
+    const source = harness.ctx.agents.get(SessionId(created.sessionId))
+    if (source === undefined) throw new Error('missing source session')
+    harness.persisted.set(SessionId(created.sessionId), {
+      meta: structuredClone(source.session.header),
+      events: structuredClone(source.session.snapshotEvents()),
+    })
+    await harness.client.closeSession({ sessionId: created.sessionId })
+
+    const expectedModels = expect.objectContaining({
+      currentModelId: 'mock:mock',
+      availableModels: expect.arrayContaining([
+        expect.objectContaining({
+          modelId: 'split:thinking',
+          _meta: expect.objectContaining({
+            supportsReasoningEffort: true,
+            reasoningEffort: 'default',
+            reasoningEfforts: [
+              expect.objectContaining({ value: 'default', label: 'Default' }),
+              expect.objectContaining({ value: 'effort:high', label: 'High' }),
+            ],
+          }),
+        }),
+        expect.objectContaining({
+          modelId: 'split:plain',
+          _meta: { supportsReasoningEffort: false },
+        }),
+      ]),
+    })
+
+    const loaded = await harness.client.loadSession({
+      sessionId: created.sessionId,
+      cwd: process.cwd(),
+      mcpServers: [],
+    }) as { models?: unknown }
+    expect(loaded.models).toEqual(expectedModels)
+    await harness.client.closeSession({ sessionId: created.sessionId })
+
+    const resumed = await harness.client.resumeSession({
+      sessionId: created.sessionId,
+      cwd: process.cwd(),
+    }) as { models?: unknown }
+    expect(resumed.models).toEqual(expectedModels)
   })
 })
