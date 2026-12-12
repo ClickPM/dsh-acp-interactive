@@ -2,7 +2,17 @@
 
 中文 | [English](roadmap.en.md)
 
-本文定义 `dsh-acp-interactive` 在当前自包含 Zed 集成基础上的推荐开发顺序。ACP 负责编辑器与 agent 的通信字段和生命周期；本插件负责协议适配与 Cordis 组合；DeepSeek Harness 继续拥有模型、工具、skill、权限、持久化和 agent loop 等领域行为。
+T3 Code 是首要客户端。优先改善通过 `acpRegistry` 使用 DeepSeek Harness 的体验，同时保持 Zed 等 ACP v1 客户端可用。Cordis 组合与协议投影由本仓库维护，领域行为由 Harness 插件维护。
+
+## T3 Code 适配顺序
+
+[适配分析与验证记录](agent-notes/2026-12-11-t3-code.md)以 T3 Code 0.1.15 和本项目 1.5.1 为基线。`2.0.0` 内置 [DSH Clawd](../integrations/t3/dsh-clawd.json) 主题，启用方式见[安装说明](../README.zh.md#内置-t3-主题)。本次发布包含以下三项适配。
+
+1. [P0 模型选择与探测](agent-notes/2026-12-11-t3-p0-model-probe.md) 覆盖同名区分、无思考默认路由、无 MCP 探针切换后关闭或退出不留文件，以及首次正式请求应用选择。
+2. [P1 提问、计划与技能](agent-notes/2026-12-11-t3-p1-interaction.md) 支持单选题内补充答案、计划评审后的模式同步和 Skills 列表的 `$name` 调用。
+3. [P2 长任务与恢复](agent-notes/2026-12-11-p2-t3-long-tasks-mcp-subagents.md) 覆盖会话 MCP 工具归属、子任务取消、压缩后用量、长日志预览及开发服务的进程隔离。
+
+下一步在真实 T3 桌面版验收导入主题、Plan 开关、长会话恢复和 Preview 端口归属。可跳转的子线程、逐个模型的图片入口和模型分组需要客户端配合。
 
 ## 当前基线
 
@@ -23,13 +33,13 @@ Registry 发布准备增加了条件公布的 ACP terminal authentication：
 
 版本 `1.3.0` 把进程内 subagent 作为阶段 B 的一项选入能力加入 editor profile：已发布的 subagent 注册表、spawn 与 fork backend 以及委托工具，每次委托投影为一张父工具卡片，并覆盖阶段 B 验收要求的取消、settlement、迟到事件抑制与 teardown 路径。
 
-版本 `1.5.0` 将组合 profile（`config/editor-profile.json` 中共 `61` 个 bare 插件、`7` 项已评审能力）对齐至 DeepSeek Harness `0.2.2-rc.5`：纳入 `@deepseek-ai/dsh-working-directory` 与 `@deepseek-ai/dsh-tool-executor-native`，移除已删除的 `@deepseek-ai/dsh-invariants`，采用按 step 生效的 `agent.model`（`installModelSelection`），将 subagent 迁移至受管 activation（`delivery: 'parent'`、`waitForTreeWork` / `drainDescendants` / `interrupt`、父卡片在 `subagent/end` 前保持打开、按 `origin === 'subagent'` 排除、`dsh-user-questions` 强制 `DELEGATED_CALLER`），并落地四项 T3 Code（`driver: "acpRegistry"`）兼容修复（v2/v1 混合 `initialize`、含空格路径 stdio MCP bridge、零磁盘残留探针会话，以及光栅 MIME 门控与纯文字模型快速失败校验）。版本 `1.5.1` 在同一基线上进一步补齐流水线凭据就绪等待、按模型思考档位元数据、用户补丁 `- insert:` MCP 的有界可取消启动就绪门闩、同名会话 MCP 遮蔽以及 `bin.ts` 提前 `stdin` EOF 退出。continuable 控制工具（`dsh-tool-subagent-control`）、`dsh-agent-team`、`dsh-web-deepseek-api`、`dsh-tool-working-directory`、`dsh-tool-executor-ptc`、spill/pruning 策略及进程外 subagent backend 继续暂缓。见 [User-Patched MCP Startup Readiness Agent Note](agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md)、[In-Process Subagents Agent Note](agent-notes/2026-09-10-in-process-subagents.md) 与 [Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md)。
+版本 `1.5.0` 将组合 profile（`config/editor-profile.json` 中共 `61` 个 bare 插件、`7` 项已评审能力）对齐至 DeepSeek Harness `0.2.2-rc.5`：纳入 `@deepseek-ai/dsh-working-directory` 与 `@deepseek-ai/dsh-tool-executor-native`，移除已删除的 `@deepseek-ai/dsh-invariants`，采用按 step 生效的 `agent.model`（`installModelSelection`），将 subagent 迁移至受管 activation（`delivery: 'parent'`、`waitForTreeWork` / `drainDescendants` / `interrupt`、父卡片在 `subagent/end` 前保持打开、按 `origin === 'subagent'` 排除、`dsh-user-questions` 强制 `DELEGATED_CALLER`），并落地四项 T3 Code（`driver: "acpRegistry"`）兼容修复（v2/v1 混合 `initialize`、含空格路径 stdio MCP bridge、只读探针关闭后无会话文件，以及光栅 MIME 门控与纯文字模型快速失败校验）。版本 `1.5.1` 在同一基线上进一步补齐流水线凭据就绪等待、按模型思考档位元数据、用户补丁 `- insert:` MCP 的有界可取消启动就绪门闩、同名会话 MCP 遮蔽以及 `bin.ts` 提前 `stdin` EOF 退出。continuable 控制工具（`dsh-tool-subagent-control`）、`dsh-agent-team`、`dsh-web-deepseek-api`、`dsh-tool-working-directory`、`dsh-tool-executor-ptc`、spill/pruning 策略及进程外 subagent backend 继续暂缓。见 [User-Patched MCP Startup Readiness Agent Note](agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md)、[In-Process Subagents Agent Note](agent-notes/2026-09-10-in-process-subagents.md) 与 [Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md)。
 
-在恢复新增功能开发前，当前质量优先顺序为 `Q0 → Q1 → Q2 → Q3 → Q4`：来源边界、公开跨平台 CI、固定／最新上游兼容流水线、真实 Zed 验证、发行与 Registry 证据。项目不以其他社区实现的功能表作为路线图输入。原则、验收门和非目标见[上游贴合、公开 CI 与 Zed 验证规范](upstream-alignment.md)。
+质量验证沿用 `Q0 → Q1 → Q2 → Q3 → Q4`。Q3 优先验证真实 T3 Code，保留 Zed 兼容性回归。见[上游贴合、公开 CI 与客户端验证规范](upstream-alignment.md)。
 
 ## 能力接入边界
 
-本仓库不实现 DeepSeek Harness 的领域能力。Web、文件搜索、LSP、终端、subagent、workflow、spill、tool-result pruning、timeout 和 loop guard 等能力的定义、执行逻辑、策略与领域事件由各自的 Harness 插件维护。本仓库只负责两类工作：一是把适合编辑器场景的已发布 Harness 插件装配进独立 launcher，并保证安装与运行时依赖闭包；二是把这些插件已经提供的请求、事件和生命周期通过 ACP 通用协议面可靠地提供给 Zed。
+本仓库不实现 DeepSeek Harness 的领域能力。Web、文件搜索、LSP、终端、subagent、workflow、spill、tool-result pruning、timeout 和 loop guard 等能力的定义、执行逻辑、策略与领域事件由各自的 Harness 插件维护。本仓库只负责两类工作：一是把适合编辑器场景的已发布 Harness 插件装配进独立 launcher，并保证安装与运行时依赖闭包；二是把这些插件已经提供的请求、事件和生命周期通过 ACP 通用协议面可靠地提供给 T3 Code 和其他 ACP 客户端。
 
 Additional directories 的多根目录注册、沙箱策略与跨能力强制执行由独立的 `dsh-additional-directories` DSH 插件项目负责，不在本仓库实现。本仓库在该项目形成完整、已发布的 Service Definition、Provider 与 Consumer 闭包前继续明确拒绝非空 `additionalDirectories`，也不在本路线图中承诺其交付版本。
 
@@ -111,7 +121,7 @@ Additional directories 的多根目录注册、沙箱策略与跨能力强制执
 
 ## 阶段 D：完整 Session 管理
 
-状态：D1「Session 生命周期可靠性」已在 `0.8.1` 完成；阶段 D 整体仍未完成。删除、metadata 分页与 `updatedAt` 等 DSH capability 可用前不在 transport 中替代实现，ACP session fork 继续等待稳定协议与 Zed 支持。生命周期决定见 [Session Lifecycle D1 Agent Note](agent-notes/2026-08-27-session-lifecycle-d1.md)。
+状态：D1「Session 生命周期可靠性」已在 `0.8.1` 完成；阶段 D 整体仍未完成。删除、metadata 分页与 `updatedAt` 等 DSH capability 可用前不在 transport 中替代实现，ACP session fork 继续等待稳定协议与 T3 Code 支持。生命周期决定见 [Session Lifecycle D1 Agent Note](agent-notes/2026-08-27-session-lifecycle-d1.md)。
 
 ### 目标
 
@@ -122,7 +132,7 @@ Additional directories 的多根目录注册、沙箱策略与跨能力强制执
 - 先在 Harness persistence capability 中增加跨 backend 的删除操作，再实现 ACP `session/delete`；
 - 为 `session/list` 增加稳定 opaque cursor、分页和真实 `updatedAt`；
 - 协调 JSONL 真源、attachment、checkpoint 和 session-query 派生索引的删除与对账；
-- 在 ACP session fork 稳定且 Zed 支持后，将 Harness 的 session fork 投影到协议；
+- 在 ACP session fork 稳定且 T3 Code 支持后，将 Harness 的 session fork 投影到协议；
 - D1 已增加并发 list/load/resume/close、同 session 恢复互斥、close durability barrier 与真实多进程 JSONL 恢复测试；delete 并发测试随删除能力延期。
 
 ### 验收
@@ -134,18 +144,18 @@ Additional directories 的多根目录注册、沙箱策略与跨能力强制执
 
 ## 阶段 E：丰富内容与实时 UI
 
-状态：`Deferred`。当前核心 ACP v1 使用不依赖本阶段；仅在出现明确编辑器需求，并且对应 ACP/Zed 协议面与 Harness 领域能力形成完整闭包后重新评估。本状态不影响对现有投影缺陷进行正确性修复。
+状态：`Deferred`。当前核心 ACP v1 使用不依赖本阶段；仅在出现明确编辑器需求，并且对应 ACP/T3 Code 协议面与 Harness 领域能力形成完整闭包后重新评估。本状态不影响对现有投影缺陷进行正确性修复。
 
 ### 目标
 
-提高 Zed 对长任务、终端工作和多媒体结果的呈现完整度。
+提高 T3 Code 对长任务、终端工作和多媒体结果的呈现完整度。
 
 ### 交付
 
 - 将 terminal output 从完成后一次性投影升级为增量输出，并保留不支持扩展客户端的文本回退；
 - 支持音频和 embedded resource 的准入、持久化、模型模态校验与历史重放；
 - 支持工具结果图片卡片以及删除文件等更完整的 diff 状态；
-- 在相应 ACP 能力稳定且 Zed 支持后接入 plan operations、session compaction 和 session notices；
+- 在相应 ACP 能力稳定且 T3 Code 支持后接入 plan operations、session compaction 和 session notices；
 - 为大内容投影设置可配置上限，并复用 Harness spill 与 compaction provider。
 
 ### 验收
@@ -162,10 +172,10 @@ Additional directories 的多根目录注册、沙箱策略与跨能力强制执
 - 每项能力必须具备 Service Definition、Provider 和 Consumer 的完整组合，缺少前置能力时加载失败或不公布；
 - session、连接、agent、cwd、skill、MCP、审批、模型选择和取消信号保持精确隔离；
 - 模型可见内容先写入 session log，再进入请求；只属于 UI 的 ACP 更新不进入模型上下文；
-- 新的用户可见行为同时增加单元测试、真实 Loader/ACP 测试、取消与多 session 测试，以及适用的 Zed 兼容验证；
+- 新的用户可见行为同时增加单元测试、真实 Loader/ACP 测试、取消与多 session 测试，以及 T3 Code 验证和适用的 Zed 兼容验证；
 - 每次非平凡开发都运行本仓库测试和 `test:harness` 官方兼容套件；官方 checkout 只提供当前测试输入，不能成为安装或运行依赖；
 - 包内 profile、manifest、lockfile、README、设计说明和发布文档在同一次版本更新中保持一致。
 
 ## 推荐顺序
 
-功能阶段的依赖顺序仍为 `A → B → C → D`，但当前先执行质量序列 `Q0 → Q1 → Q2 → Q3 → Q4`。阶段 A 固定协议基线，阶段 B 固定 editor profile 的准入、装配和通用投影边界；二者是后续功能的前置。阶段 B 不阻塞 Harness 自身能力演进，也不要求本仓库复刻官方完整 profile。阶段 C 接入逐 session 外部工具生命周期，阶段 D 扩展持久状态；二者都必须在隔离与所有权规则稳定后实施。阶段 E 为 `Deferred`，不属于当前主动发布计划，仅在需求和前置能力成熟后恢复。Additional directories 由独立 DSH 插件项目推进，不属于本顺序。
+T3 适配按本文开头的顺序推进。底层功能阶段的依赖顺序仍为 `A → B → C → D`，但当前先执行质量序列 `Q0 → Q1 → Q2 → Q3 → Q4`。阶段 A 固定协议基线，阶段 B 固定 editor profile 的准入、装配和通用投影边界；二者是后续功能的前置。阶段 B 不阻塞 Harness 自身能力演进，也不要求本仓库复刻官方完整 profile。阶段 C 接入逐 session 外部工具生命周期，阶段 D 扩展持久状态；二者都必须在隔离与所有权规则稳定后实施。阶段 E 为 `Deferred`，不属于当前主动发布计划，仅在需求和前置能力成熟后恢复。Additional directories 由独立 DSH 插件项目推进，不属于本顺序。

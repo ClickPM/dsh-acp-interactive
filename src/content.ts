@@ -141,6 +141,14 @@ export async function admitPrompt(
     signal.throwIfAborted()
   }
 
+  return assembleAdmittedPrompt(prompt, refs)
+}
+
+/** Join already validated ACP blocks with their saved images, including after a text-only skill rewrite. */
+export function assembleAdmittedPrompt(
+  prompt: readonly AcpContentBlock[],
+  refs: readonly ImageAttachmentRef[],
+): ContentBlock[] {
   const content: ContentBlock[] = []
   let pendingText = ''
   let imageIndex = 0

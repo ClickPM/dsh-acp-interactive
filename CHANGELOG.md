@@ -2,6 +2,17 @@
 
 Release notes for [dsh-acp-interactive](README.md). 中文版见 [CHANGELOG.zh.md](CHANGELOG.zh.md).
 
+## 2.0.0
+
+**DeepSeek Harness for T3 Code** makes T3 the primary client. The npm package name, executable, data directories, and ACP v1 support stay the same. This release retains DeepSeek Harness `0.2.2-rc.5` and ACP SDK `1.4.0`.
+
+- Ship **DSH Clawd** with light and dark palettes and particle effects in the npm package and GitHub Release. Once imported, the whale replaces only the generic ACP icon for the `dsh-acp-interactive` instance in the model picker.
+- Distinguish duplicate model names and expose reasoning levels per model. MCP-free T3 probes can switch models and reasoning levels without leaving empty sessions. The first real request uses the selected settings.
+- Accept custom text on single-choice cards, sync mode after plan review, and keep permission policy independent. T3 Skills entries use `$name`. The bridge validates each invocation in the current workspace and session before translating it to Harness's `/name`.
+- Isolate multiple MCP servers in one session and identify verified tools on live cards. Wait for descendants on cancellation, refresh usage after compaction, and shorten T3 log previews while preserving full tool records.
+
+**Upgrade** by installing `deepseekharness-acp-interactive@2.0.0` and restarting the agent. Standalone `$name` mentions in T3 can invoke skills. Use inline code for literal examples. Import the optional theme in T3 under **Settings → Themes**.
+
 ## 1.5.1
 
 Version `1.5.1` resolves startup readiness races for user-patched plugins and credentials while adding per-model reasoning metadata and same-name MCP shadowing. The composed DeepSeek Harness baseline stays on `0.2.2-rc.5` and `@agentclientprotocol/sdk` `1.4.0`.

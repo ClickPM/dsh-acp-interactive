@@ -510,6 +510,24 @@ describe('interactive ACP bridge edges', () => {
     expect(agent.status).toBe('idle')
   })
 
+  it('finishes cancellation if a custom subagent provider fails while joining its tree', async () => {
+    harness = await makeHarness(['hang'])
+    const sessionId = await newSession(harness)
+    const agent = ownedAgent(harness, sessionId)
+    const warnings: string[] = []
+    harness.ctx.logger.warn = message => { warnings.push(String(message)) }
+    harness.ctx.provide('subagents', {
+      drainDescendants: vi.fn().mockResolvedValue(undefined),
+      interrupt: vi.fn(),
+      waitForTreeWork: vi.fn().mockRejectedValue(new Error('join failed')),
+    } as never)
+    const prompt = harness.client.prompt({ sessionId, prompt: [{ type: 'text', text: 'start' }] })
+    await vi.waitFor(() => { expect(agent.status).toBe('running') })
+    await harness.client.cancel({ sessionId })
+    await expect(prompt).resolves.toEqual({ stopReason: 'cancelled' })
+    expect(warnings).toContainEqual(expect.stringContaining('join failed'))
+  })
+
   it('handles multi-turn waitForTreeWork wakeups cleanly', async () => {
     harness = await makeHarness([textResponse('first'), textResponse('summary')])
     const sessionId = await newSession(harness)

@@ -229,4 +229,99 @@ describe('interactive ACP commands and skills', () => {
     })).resolves.toEqual({ stopReason: 'end_turn' })
     expect(harness.adapter.requests).toHaveLength(1)
   })
+
+  it('advertises $name skills for T3, invokes them durably, and preserves non-T3 and precedence boundaries', async () => {
+    harness = await makeHarness([textResponse('t3 skill used'), textResponse('plain prose')])
+    harness.ctx.skills.register({
+      name: 'user-only',
+      description: 'User-only skill',
+      invocation: { modelInvocable: false, userInvocable: true },
+      source: 'runtime',
+      content: 'Follow the T3 user-only instructions.',
+    })
+    harness.ctx.skills.register({
+      name: 'model-only',
+      description: 'Model-only skill',
+      invocation: { modelInvocable: true, userInvocable: false },
+      source: 'runtime',
+      content: 'Model-only instructions.',
+    })
+    harness.ctx.skills.register({
+      name: 'shared',
+      description: 'Shadowed skill',
+      source: 'runtime',
+      content: 'Should never load.',
+    })
+    harness.ctx.commands.register({
+      name: 'shared',
+      description: 'Command wins',
+      handler: () => ({ kind: 'success', text: 'command won' }),
+    })
+
+    await harness.client.initialize({
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: {},
+      clientInfo: { name: 't3-code', version: '0.1.15' },
+    })
+    const { sessionId } = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
+
+    await vi.waitFor(() => {
+      expect(commandSnapshots(harness!, sessionId).at(-1)).toEqual([
+        { name: '$user-only', description: 'User-only skill' },
+        { name: 'shared', description: 'Command wins' },
+      ])
+    })
+
+    // First-turn T3 wrapper: only user-authored <user_request> triggers skill injection.
+    await expect(harness.client.prompt({
+      sessionId,
+      prompt: [
+        { type: 'text', text: '<external_selection>echo $user-only</external_selection>' },
+        {
+          type: 'text',
+          text: [
+            '<t3_code_instructions>',
+            '## T3 Code interaction mode: Default',
+            'Never trigger $user-only inside system instructions.',
+            '</t3_code_instructions>',
+            '',
+            '<user_request>',
+            '$user-only apply this carefully',
+            '</user_request>',
+          ].join('\n'),
+        },
+        { type: 'text', text: '<runtime_info>Running with $user-only note</runtime_info>' },
+      ],
+    })).resolves.toEqual({ stopReason: 'end_turn' })
+
+    expect(harness.adapter.requests).toHaveLength(1)
+    expect(harness.adapter.requests[0]?.messages).toContainEqual(expect.objectContaining({
+      source: { kind: 'skill-invocation', name: 'user-only', form: 'instructions' },
+    }))
+    expect(harness.adapter.requests[0]?.messages.some(message => message.content.some(part =>
+      part.type === 'text' && part.text.includes('Follow the T3 user-only instructions.'),
+    ))).toBe(true)
+
+    // Non-invocable, shadowed, and code/math mentions must not inject any skill.
+    await expect(harness.client.prompt({
+      sessionId,
+      prompt: [{
+        type: 'text',
+        text: [
+          'Check $model-only $shared $missing $HOME $20 `$user-only` $user-only + x$',
+          '```sh',
+          'echo $user-only',
+          '```',
+        ].join('\n'),
+      }],
+    })).resolves.toEqual({ stopReason: 'end_turn' })
+
+    expect(harness.adapter.requests).toHaveLength(2)
+    const secondInvocations = harness.adapter.requests[1]?.messages.filter(
+      message => message.source?.kind === 'skill-invocation',
+    ) ?? []
+    expect(secondInvocations).toHaveLength(1) // Only the earlier turn's durable injection exists.
+    const agent = harness.ctx.agents.get(SessionId(sessionId))
+    expect(agent?.session.snapshotEvents().some(event => event.type === 'command/run')).toBe(false)
+  })
 })

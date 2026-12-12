@@ -379,4 +379,190 @@ describe('interactive ACP configuration projection', () => {
     expect(empty.models).toBeUndefined()
     expect(empty.configOptions).toEqual([])
   })
+
+  it('disambiguates colliding model names across providers, duplicate provider names, and same-provider routes without altering route ids', async () => {
+    const { ctx, agent } = fixture({
+      providers: [
+        { id: 'deepseek-official', name: 'DeepSeek' },
+        { id: 'custom-gw', name: 'Custom Gateway' },
+        { id: 'proxy-a', name: 'Shared Proxy' },
+        { id: 'proxy-b', name: 'Shared Proxy' },
+        { id: 'blank-name', name: '   ' },
+      ],
+      models: {
+        'deepseek-official': [
+          { provider: 'deepseek-official', id: 'deepseek-v4', name: 'DeepSeek V4' },
+          { provider: 'deepseek-official', id: 'unique', name: 'Unique Model' },
+        ],
+        'custom-gw': [
+          { provider: 'custom-gw', id: 'deepseek-v4', name: 'DeepSeek V4' },
+          { provider: 'custom-gw', id: 'dup-1', name: 'Same Provider' },
+          { provider: 'custom-gw', id: 'dup-2', name: 'Same Provider' },
+          { provider: 'custom-gw', id: 'mix-1', name: 'Mixed Collision' },
+          { provider: 'custom-gw', id: 'mix-2', name: 'Mixed Collision' },
+        ],
+        'proxy-a': [
+          { provider: 'proxy-a', id: 'm1', name: 'Proxy Model' },
+        ],
+        'proxy-b': [
+          { provider: 'proxy-b', id: 'm1', name: 'Proxy Model' },
+        ],
+        'blank-name': [
+          { provider: 'blank-name', id: 'mix-other', name: 'Mixed Collision' },
+        ],
+      },
+    })
+
+    const setup = await sessionConfiguration(ctx, agent, {
+      provider: 'deepseek-official',
+      model: 'deepseek-v4',
+    }, true)
+    const modelOption = setup.configOptions.find(option => option.id === MODEL_CONFIG_ID)
+    if (modelOption?.type !== 'select') throw new Error('missing model selector')
+    const flattened = modelOption.options.flatMap(entry => 'group' in entry ? entry.options : [entry])
+    const expectedPairs: ReadonlyArray<readonly [string, string]> = [
+      ['deepseek-official:deepseek-v4', 'DeepSeek V4 (DeepSeek)'],
+      ['deepseek-official:unique', 'Unique Model'],
+      ['custom-gw:deepseek-v4', 'DeepSeek V4 (Custom Gateway)'],
+      ['custom-gw:dup-1', 'Same Provider (dup-1)'],
+      ['custom-gw:dup-2', 'Same Provider (dup-2)'],
+      ['custom-gw:mix-1', 'Mixed Collision (Custom Gateway / mix-1)'],
+      ['custom-gw:mix-2', 'Mixed Collision (Custom Gateway / mix-2)'],
+      ['proxy-a:m1', 'Proxy Model (proxy-a)'],
+      ['proxy-b:m1', 'Proxy Model (proxy-b)'],
+      ['blank-name:mix-other', 'Mixed Collision (blank-name)'],
+    ]
+    expect(flattened.map(option => [option.value, option.name])).toEqual(expectedPairs)
+    expect(setup.models?.availableModels.map(model => [model.modelId, model.name])).toEqual(expectedPairs)
+    for (const [encoded] of expectedPairs) {
+      expect(decodeModelValue(encoded)).toBeDefined()
+    }
+  })
+
+  it('keeps generated names distinct from real labels after T3 trims to 160 characters', async () => {
+    const long = 'L'.repeat(160)
+    const { ctx, agent } = fixture({
+      providers: [{ id: 'p', name: 'Gateway' }],
+      models: { p: ['Twin', 'Twin', 'Twin (0)', long + 'A', long + 'B'].map((name, i) => ({
+        provider: 'p', id: String(i), name,
+      })) },
+    })
+    const selection = { provider: 'p', model: '0' }
+    const setup = await sessionConfiguration(ctx, agent, selection, true)
+    expect(await sessionConfigOptions(ctx, agent, selection, true)).toEqual(setup.configOptions)
+    const generic = await sessionConfiguration(ctx, agent, selection)
+    expect(generic.models!.availableModels.slice(0, 2).map(model => model.name)).toEqual(['Twin', 'Twin'])
+    const displayed = setup.models!.availableModels.map(model => model.name.trim().slice(0, 160))
+    expect(new Set(displayed).size).toBe(5)
+    expect(displayed[2]).toBe('Twin (0)')
+  })
+
+  it('omits thought_level when the active default route has no reasoning while still projecting per-model reasoning metadata', async () => {
+    const high = ReasoningEffortId('high')
+    const { ctx, agent } = fixture({
+      providers: [
+        { id: 'official', name: 'DeepSeek' },
+        { id: 'custom', name: 'Custom' },
+      ],
+      models: {
+        official: [{
+          provider: 'official',
+          id: 'pro',
+          name: 'DeepSeek V4 Pro',
+          reasoning: { efforts: [{ id: high, name: 'High' }] },
+        }],
+        custom: [{
+          provider: 'custom',
+          id: 'plain',
+          name: 'Plain Model',
+        }],
+      },
+    })
+    const setup = await sessionConfiguration(ctx, agent, { provider: 'custom', model: 'plain' })
+    expect(setup.configOptions.find(option => option.id === REASONING_CONFIG_ID)).toBeUndefined()
+    expect(setup.models).toEqual({
+      currentModelId: 'custom:plain',
+      availableModels: [
+        {
+          modelId: 'official:pro',
+          name: 'DeepSeek V4 Pro',
+          _meta: {
+            supportsReasoningEffort: true,
+            reasoningEffort: 'default',
+            reasoningEfforts: [
+              expect.objectContaining({ value: 'default', label: 'Default' }),
+              { value: 'effort:high', label: 'High' },
+            ],
+          },
+        },
+        {
+          modelId: 'custom:plain',
+          name: 'Plain Model',
+          _meta: { supportsReasoningEffort: false },
+        },
+      ],
+    })
+  })
+
+  it('reports known client catalog limits in diagnostics while preserving all full reversible route ids', async () => {
+    // 1. Oversized encoded route id (> 128 chars) alone.
+    const longProvider = 'provider-with-a-very-long-route-name-for-diagnostic-testing'
+    const longModel = 'model/with/encoded/segments/that/pushes/the/complete/route/id/past/128/characters'
+    const encodedLong = encodeModelValue(longProvider, longModel)
+    expect(encodedLong.length).toBeGreaterThan(128)
+    const longFixture = fixture({
+      providers: [{ id: longProvider, name: 'Long Provider' }],
+      models: { [longProvider]: [{ provider: longProvider, id: longModel, name: 'Long Route' }] },
+    })
+    const longSetup = await sessionConfiguration(longFixture.ctx, longFixture.agent, {
+      provider: longProvider,
+      model: longModel,
+    }, true)
+    expect(longSetup.models?.availableModels[0]?.modelId).toBe(encodedLong)
+    expect(decodeModelValue(longSetup.models!.availableModels[0]!.modelId)).toEqual({
+      provider: longProvider,
+      model: longModel,
+    })
+    expect(longFixture.warnings).toEqual([
+      expect.stringContaining('1 encoded route id(s) exceed the 128-character client limit'),
+    ])
+    expect(longFixture.warnings[0]).not.toContain('256-model')
+
+    // 2. Excess model count (> 256 models) alone.
+    const manyModels = Array.from({ length: 257 }, (_, index) => ({
+      provider: 'bulk',
+      id: `m-${index}`,
+      name: `Model ${index}`,
+    }))
+    const manyFixture = fixture({
+      providers: [{ id: 'bulk', name: 'Bulk' }],
+      models: { bulk: manyModels },
+    })
+    const manySetup = await sessionConfiguration(manyFixture.ctx, manyFixture.agent, {
+      provider: 'bulk',
+      model: 'm-0',
+    }, true)
+    expect(manySetup.models?.availableModels).toHaveLength(257)
+    expect(manyFixture.warnings).toEqual([
+      expect.stringContaining('257 models exceed the 256-model client cap (1 over limit)'),
+    ])
+    expect(manyFixture.warnings[0]).not.toContain('128-character')
+
+    // 3. Both limits exceeded together.
+    const combinedFixture = fixture({
+      providers: [{ id: 'bulk', name: 'Bulk' }, { id: longProvider, name: 'Long' }],
+      models: {
+        bulk: manyModels,
+        [longProvider]: [{ provider: longProvider, id: longModel, name: 'Long Route' }],
+      },
+    })
+    const combinedSetup = await sessionConfiguration(combinedFixture.ctx, combinedFixture.agent, {
+      provider: 'bulk',
+      model: 'm-0',
+    }, true)
+    expect(combinedSetup.models?.availableModels).toHaveLength(258)
+    expect(combinedFixture.warnings).toEqual([
+      expect.stringMatching(/258 models exceed the 256-model client cap \(2 over limit\); 1 encoded route id\(s\) exceed the 128-character client limit/),
+    ])
+  })
 })

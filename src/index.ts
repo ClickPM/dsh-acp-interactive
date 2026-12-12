@@ -57,13 +57,14 @@ import {
   type AssistantStreamFrame,
   type ModelSelection,
 } from '@deepseek-ai/dsh-agent'
-import { createUserMessage, errorChain, type ContentBlock, type TokenUsage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, errorChain, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session, type SessionEvent, type TurnEndReason } from '@deepseek-ai/dsh-session'
 // Declaration merges for the plugin-owned events and services projected below.
 // `dsh-tool-todo` now owns both the `todo/write` session event and `TodoItem`.
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo'
 import { parseCommand } from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-attachment'
+import type {} from '@deepseek-ai/dsh-compaction-basic'
 import type {} from '@deepseek-ai/dsh-plan-mode'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-title'
@@ -103,18 +104,26 @@ import {
 } from './config-options.js'
 import { acpQuestionAnswerer } from './elicitation.js'
 import {
+  currentModeId,
   DEFAULT_MODE_ID,
   PLAN_MODE_ID,
   planModeDirectory,
   sessionModes,
 } from './modes.js'
 import {
+  adaptT3SkillPrompt,
+  formatSkillCommandName,
+  isT3CodeClient,
+} from './t3-skills.js'
+import {
+  MAX_TOOL_CARD_TEXT_CHARS,
   projectToolCall,
   projectToolResult,
   ToolPresenter,
   type TerminalRendering,
 } from './presentation.js'
 import {
+  EMPTY_SESSION_MCP,
   installSessionMcp,
   mapMcpServers,
   McpConfigError,
@@ -122,6 +131,7 @@ import {
 } from './mcp.js'
 import { createStartupGate, LOADER_READY_TIMEOUT_MS } from './startup.js'
 import { isDelegatedSession, SubagentTracker } from './subagents.js'
+import { projectCompactionUsage, projectUsageSample, type UsageState } from './usage.js'
 
 /** Registry id, executable name, and ACP agent name are one identifier. */
 const AGENT_NAME = 'dsh-acp-interactive'
@@ -170,7 +180,6 @@ interface AgentInflight {
   endReason: TurnEndReason | undefined
   agentError: Error | undefined
   cancelRequested: boolean
-  cancelStartedIdle: boolean
   cancellationDone: PromiseWithResolvers<void>
   settlementStarted: boolean
 }
@@ -191,12 +200,6 @@ interface AdmissionInflight {
   finish: () => void
 }
 
-interface UsageState {
-  size: number | undefined
-  used: number
-  lastSample: string | undefined
-}
-
 /**
  * The model attempt currently streaming for a session. Chunk frames carry only
  * the attempt id, so the turn and step that name the ACP message come from the
@@ -210,12 +213,14 @@ interface LiveAttempt {
 
 interface SessionRecord {
   readonly sessionId: SessionId
-  readonly session: Session
+  /** Prepared until a probe becomes a live agent. Metering must read the live log. */
+  session: Session
   readonly cwd: string
   readonly mcpConfigs: readonly ReturnType<typeof mapMcpServers>[number][]
   agent: Agent | undefined
   dispose: (() => Promise<void>) | undefined
   materializing: Promise<Agent> | undefined
+  pendingSelection: ModelSelection | undefined
   presenter: ToolPresenter | undefined
   terminal: TerminalRendering
   outputTail: Promise<void>
@@ -349,13 +354,20 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
   }
 
   const availableCommands = (record: SessionRecord): AvailableCommand[] => {
+    const t3Client = isT3CodeClient(clientName)
     const commandEntries = commands.list(record.agent as Agent).map(command => ({
       name: command.name,
       description: command.description,
       ...command.input === undefined ? {} : { input: { hint: command.input.hint } },
     }))
     const commandNames = new Set(commandEntries.map(command => command.name))
-    return [...commandEntries, ...record.skillCommands.filter(skill => !commandNames.has(skill.name))]
+    const skillEntries = record.skillCommands
+      .filter(skill => !commandNames.has(skill.name))
+      .map(skill => ({
+        name: formatSkillCommandName(skill.name, t3Client),
+        description: skill.description,
+      }))
+    return [...commandEntries, ...skillEntries]
       // Names are unique after command precedence removes collisions.
       .sort((left, right) => left.name < right.name ? -1 : 1)
   }
@@ -419,6 +431,12 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     new ToolPresenter(tools, (message) => { logger.warn(message) }, agent)
   )
 
+  const terminalRendering = (cwd: string | undefined): TerminalRendering => ({
+    cwd,
+    enabled: terminalOutputEnabled,
+    maxTextChars: isT3CodeClient(clientName) ? MAX_TOOL_CARD_TEXT_CHARS : Infinity,
+  })
+
   const makeRecord = (
     handle: AgentHandle,
     cwd: string,
@@ -431,8 +449,9 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     agent: handle.agent,
     dispose: () => handle.dispose(),
     materializing: undefined,
+    pendingSelection: undefined,
     presenter: makePresenter(handle.agent),
-    terminal: { enabled: terminalOutputEnabled, cwd: handle.agent.session.header.cwd },
+    terminal: terminalRendering(handle.agent.session.header.cwd),
     outputTail: Promise.resolve(),
     usage: { size: undefined, used: 0, lastSample: undefined },
     attempt: undefined,
@@ -458,8 +477,9 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     agent: undefined,
     dispose: undefined,
     materializing: undefined,
+    pendingSelection: undefined,
     presenter: undefined,
-    terminal: { enabled: terminalOutputEnabled, cwd },
+    terminal: terminalRendering(cwd),
     outputTail: Promise.resolve(),
     usage: { size: undefined, used: 0, lastSample: undefined },
     attempt: undefined,
@@ -470,12 +490,28 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     mode: undefined,
     skillCommands: [],
     commandCatalogController: undefined,
-    mcp: { dispose: () => Promise.resolve() },
+    mcp: EMPTY_SESSION_MCP,
   })
 
   const currentSelection = (record: SessionRecord): ModelSelection | undefined => (
-    record.agent?.model.current() ?? fallbackSelection(config)
+    record.pendingSelection ?? record.agent?.model.current() ?? fallbackSelection(config)
   )
+
+  const applyModelSelection = (record: SessionRecord, selection: ModelSelection): void => {
+    if (record.agent === undefined) {
+      record.pendingSelection = selection
+      return
+    }
+    record.agent.model.select(selection)
+    record.pendingSelection = undefined
+  }
+
+  // Own the live handle before the first durable selection. If the append fails,
+  // a retry reuses that handle and close can still release it.
+  const selectedAgent = (record: SessionRecord, agent: Agent): Agent => {
+    if (record.pendingSelection !== undefined) applyModelSelection(record, record.pendingSelection)
+    return agent
+  }
 
   const filterConfigOptions = (options: SessionConfigOption[]): SessionConfigOption[] => (
     booleanConfigEnabled ? options : options.filter(option => option.type !== 'boolean')
@@ -487,6 +523,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       ctx,
       record.agent ?? record.session,
       currentSelection(record),
+      isT3CodeClient(clientName),
     ))
   }
 
@@ -499,6 +536,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       ctx,
       record.agent ?? record.session,
       currentSelection(record),
+      isT3CodeClient(clientName),
     )
     return {
       ...setup,
@@ -525,6 +563,11 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     if (record.mode === currentModeId) return
     record.mode = currentModeId
     notify(record, { sessionUpdate: 'current_mode_update', currentModeId })
+  }
+
+  const syncMode = (record: SessionRecord): void => {
+    const current = currentModeId(ctx, record.agent as Agent)
+    if (current !== undefined) notifyMode(record, current)
   }
 
   const queueConfig = <T>(record: SessionRecord, operation: () => Promise<T>): Promise<T> => {
@@ -567,18 +610,43 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     }
   }
 
+  const waitForCancelledDescendants = async (
+    agent: Agent,
+    teardownDrain?: Promise<void>,
+  ): Promise<void> => {
+    if (teardownDrain !== undefined) {
+      await teardownDrain
+      await agent.whenIdle()
+      return
+    }
+    const subagents = ctx.get('subagents') as SubagentLifecycle | undefined
+    if (subagents?.interrupt !== undefined) {
+      // Only Harness can see admissions in progress, parked inboxes and
+      // children whose parent card was already closed. Card order cannot
+      // decide when cancellation has finished.
+      try {
+        await subagents.waitForTreeWork(agent)
+      } catch (error: unknown) {
+        logger.warn(`acp-interactive: subagent cancellation wait failed: ${errorChain(error)}`)
+      }
+      await agent.whenIdle()
+    }
+  }
+
   const cancelAgentPrompt = (record: SessionRecord, inflight: AgentInflight, teardown: boolean): void => {
     const agent = record.agent as Agent
     const firstCancellation = !inflight.cancelRequested
-    if (firstCancellation) inflight.cancelStartedIdle = agent.status === 'idle'
     inflight.cancelRequested = true
     settleAfterQuiescence(record, inflight)
     agent.cancel({ kind: 'user' })
-    if (teardown) void drainDescendants([agent])
-    else interruptDescendants(agent)
+    const teardownDrain = teardown ? drainDescendants([agent]) : undefined
+    if (!teardown) interruptDescendants(agent)
     if (firstCancellation) {
       const done = inflight.cancellationDone
-      void agent.whenIdle().then(() => record.outputTail).then(() => { done.resolve() })
+      void agent.whenIdle()
+        .then(() => waitForCancelledDescendants(agent, teardownDrain))
+        .then(() => record.outputTail)
+        .then(() => { done.resolve() })
     }
   }
 
@@ -632,7 +700,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
   }
 
   const materializeProbeRecord = (record: SessionRecord, signal: AbortSignal): Promise<Agent> => {
-    if (record.agent !== undefined) return Promise.resolve(record.agent)
+    if (record.agent !== undefined) return Promise.resolve(selectedAgent(record, record.agent))
     /* v8 ignore next -- concurrent probe requests serialize behind the first creation attempt. */
     if (record.materializing !== undefined) return record.materializing
     const settled = Promise.withResolvers<void>()
@@ -666,10 +734,11 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
           throw internalError('connection closed during session materialization')
         }
         record.agent = handle.agent
+        record.session = handle.agent.session
         record.dispose = () => handle.dispose()
         record.presenter = makePresenter(handle.agent)
         record.mcp = sessionMcp.get(handle.agent) as SessionMcpHandle
-        return handle.agent
+        return selectedAgent(record, handle.agent)
       } finally {
         /* v8 ignore next -- this exact operation owns the map entry until its finally block. */
         if (startingSessions.get(record.sessionId) === start) startingSessions.delete(record.sessionId)
@@ -789,10 +858,15 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
           : await Promise.race([subagents.waitForTreeWork(agent), cancelled])
         if (inflight.cancelRequested) break
         if (children || !idleAt(idleSeq)) continue
+        syncMode(record)
         await record.outputTail
         if (inflight.cancelRequested || idleAt(idleSeq)) break
       }
-      if (inflight.cancelRequested) await cancelled
+      if (inflight.cancelRequested) {
+        await cancelled
+        if (record.closing === undefined) syncMode(record)
+        await record.outputTail
+      }
       /* v8 ignore next -- this exact prompt owns the slot until settlement clears it. */
       if (record.inflight !== inflight) return
       record.inflight = undefined
@@ -854,7 +928,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
         const catalogUpdate = delegations.catalog(event.data)
         if (catalogUpdate !== undefined) notify(record, catalogUpdate.update)
       }
-      for (const update of projectEvent(record, event, delegations)) notify(record, update)
+      for (const update of projectEvent(ctx, record, event, { delegations, mcp: record.mcp })) notify(record, update)
       if (event.type === 'assistant/message') {
         for (const block of event.data.message.content) {
           if (block.type === 'image') {
@@ -895,15 +969,6 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     settleAfterQuiescence(record, inflight)
   })
 
-  ctx.on('agent/status', ({ agent, status }) => {
-    const record = ownedRecord(agent)
-    const inflight = record?.inflight
-    if (record === undefined || inflight?.kind !== 'agent' || !inflight.cancelRequested) return
-    if (status === 'idle' || inflight.cancelStartedIdle) {
-      void record.outputTail.then(() => { inflight.cancellationDone.resolve() })
-    }
-  })
-
   // Every tool dispatch runs inside its own delegation origin, so a child that
   // the tool body starts through `ctx.subagents` is attributed to this exact
   // call even when one parent step delegates several children in parallel.
@@ -917,7 +982,11 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     if (opened === undefined) return
     const record = ownedRecord(opened.card.root)
     /* v8 ignore next -- the tracker admitted this root synchronously through ownedRecord. */
-    if (record !== undefined) notify(record, opened.update)
+    if (record === undefined) return
+    notify(record, opened.update)
+    if (record.inflight?.kind === 'agent' && record.inflight.cancelRequested) {
+      interruptDescendants(opened.card.root)
+    }
   })
 
   ctx.on('subagent/end', (info) => {
@@ -925,7 +994,12 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     if (ended === undefined) return
     const record = ownedRecord(ended.card.root)
     /* v8 ignore next -- a disposed root drops its links before its children can settle. */
-    if (record !== undefined) notify(record, ended.update)
+    if (record === undefined) return
+    notify(record, ended.update)
+    if (record.inflight?.kind === 'agent' && record.inflight.cancelRequested) {
+      ended.card.root.cancel({ kind: 'user' })
+      interruptDescendants(ended.card.root)
+    }
   })
 
   ctx.on('agent/disposed', ({ agent }) => { delegations.dispose(agent) })
@@ -970,8 +1044,9 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
           content: { type: 'text', text: rendered },
           messageId: `command:${randomUUID()}`,
         })
-        await record.outputTail
       }
+      syncMode(record)
+      await record.outputTail
       return { stopReason: 'end_turn' }
     } catch (error: unknown) {
       if (inflight.cancelRequested || inflight.controller.signal.aborted) return { stopReason: 'cancelled' }
@@ -1180,6 +1255,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
           if (params.configId === MODEL_CONFIG_ID) {
             if (typeof params.value !== 'string') throw invalidParams('model configuration requires a select value')
             const available = await configOptions(record, signal)
+            signal.throwIfAborted()
             if (!hasModelValue(available, params.value)) throw invalidParams(`unknown model selection: ${params.value}`)
             let route: { provider: string; model: string }
             try {
@@ -1188,20 +1264,22 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
               /* v8 ignore next -- advertised model values are emitted only by encodeModelValue(). */
               throw invalidParams(error instanceof Error ? error.message : String(error))
             }
+            let resolved: Awaited<ReturnType<typeof ctx.llm.resolveCallConfig>>
             try {
-              const resolved = await ctx.llm.resolveCallConfig(route)
-              signal.throwIfAborted()
-              const agent = await materializeProbeRecord(record, signal)
-              agent.model.select({
-                provider: resolved.provider,
-                model: resolved.model,
-              })
+              resolved = await ctx.llm.resolveCallConfig(route, signal)
             } catch (error: unknown) {
+              signal.throwIfAborted()
               throw invalidParams(`model is unavailable: ${errorChain(error)}`)
             }
+            signal.throwIfAborted()
+            applyModelSelection(record, {
+              provider: resolved.provider,
+              model: resolved.model,
+            })
           } else if (params.configId === REASONING_CONFIG_ID) {
             if (typeof params.value !== 'string') throw invalidParams('reasoning configuration requires a select value')
             const available = await configOptions(record, signal)
+            signal.throwIfAborted()
             if (!hasReasoningValue(available, params.value)) {
               throw invalidParams(`unknown reasoning effort: ${params.value}`)
             }
@@ -1215,22 +1293,19 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
               /* v8 ignore next -- advertised values are emitted by config-options.ts. */
               throw invalidParams(error instanceof Error ? error.message : String(error))
             }
+            const nextSelection: ModelSelection = {
+              provider: current.provider,
+              model: current.model,
+              ...reasoningEffort === undefined ? {} : { reasoningEffort },
+            }
             try {
-              await ctx.llm.resolveCallConfig({
-                provider: current.provider,
-                model: current.model,
-                ...reasoningEffort === undefined ? {} : { reasoningEffort },
-              })
-              signal.throwIfAborted()
-              const agent = await materializeProbeRecord(record, signal)
-              agent.model.select({
-                provider: current.provider,
-                model: current.model,
-                ...reasoningEffort === undefined ? {} : { reasoningEffort },
-              })
+              await ctx.llm.resolveCallConfig(nextSelection, signal)
             } catch (error: unknown) {
+              signal.throwIfAborted()
               throw invalidParams(`reasoning effort is unavailable: ${errorChain(error)}`)
             }
+            signal.throwIfAborted()
+            applyModelSelection(record, nextSelection)
           } else if (params.configId === PERMISSION_CONFIG_ID) {
             if (typeof params.value !== 'string') throw invalidParams('permission configuration requires a select value')
             const permissions = permissionDirectory(ctx)
@@ -1272,7 +1347,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
         }
         const agent = await materializeProbeRecord(record, signal)
         planMode.set(agent, params.modeId === PLAN_MODE_ID)
-        notifyMode(record, params.modeId)
+        syncMode(record)
         await record.outputTail
         signal.throwIfAborted()
         return {}
@@ -1336,6 +1411,22 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
               dispatchCommand = skill === undefined || !isUserInvocable(skill)
             }
           }
+          if (!dispatchCommand && isT3CodeClient(clientName)) {
+            content = await adaptT3SkillPrompt(
+              params.prompt,
+              content,
+              async (skillName) => {
+                if (commands.find(agent, skillName) !== undefined) return false
+                const skill = await skills.get(skillName, {
+                  cwd: record.cwd,
+                  scope: agent,
+                  signal: admission.controller.signal,
+                })
+                return skill !== undefined && isUserInvocable(skill)
+              },
+              admission.controller.signal,
+            )
+          }
           // A model turn on the official DeepSeek route without a key is answered
           // with auth_required here rather than as a model-call failure later.
           if (!dispatchCommand) {
@@ -1385,7 +1476,6 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
           endReason: undefined,
           agentError: undefined,
           cancelRequested: false,
-          cancelStartedIdle: false,
           cancellationDone: Promise.withResolvers<void>(),
           settlementStarted: false,
         }
@@ -1423,11 +1513,13 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
         }
         if (inflight?.kind === 'agent') {
           cancelAgentPrompt(record, inflight, false)
+          await inflight.cancellationDone.promise
         } else {
           record.agent.cancel({ kind: 'user' })
           interruptDescendants(record.agent)
+          await record.agent.whenIdle()
+          await waitForCancelledDescendants(record.agent)
         }
-        await record.agent.whenIdle()
         await record.outputTail
         await record.mcp.dispose()
       },
@@ -1463,6 +1555,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     },
     () => elicitationEnabled,
     (request, options) => conn.client.request(methods.client.elicitation.create, request, options),
+    () => isT3CodeClient(clientName),
   ))
 
   let quiescing: Promise<void> | undefined
@@ -1482,7 +1575,9 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       await Promise.all([
         ...batch.map(record => awaitRecordIdle(record)),
       ])
-      await drainDescendants(batch.flatMap(record => record.agent === undefined ? [] : [record.agent]))
+      const batchAgents = batch.flatMap(record => record.agent === undefined ? [] : [record.agent])
+      await drainDescendants(batchAgents)
+      for (const agent of batchAgents) delegations.dispose(agent)
       const results = await Promise.allSettled(batch.map(disposeRecord))
       const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : [])
       if (failures.length > 0) {
@@ -1532,7 +1627,7 @@ function projectStreamFrame(record: SessionRecord, frame: AssistantStreamFrame):
           messageId: thoughtMessageId(messageId),
         }]
       }
-      if (chunk.type === 'usage') return projectUsage(record, attempt.turn, attempt.step, chunk.usage)
+      if (chunk.type === 'usage') return projectUsageSample(record.usage, attempt.turn, attempt.step, chunk.usage)
       return []
     }
     case 'end':
@@ -1542,9 +1637,10 @@ function projectStreamFrame(record: SessionRecord, frame: AssistantStreamFrame):
 }
 
 function projectEvent(
+  ctx: Context,
   record: SessionRecord,
   event: SessionEvent,
-  delegations?: SubagentTracker,
+  live?: { readonly delegations: SubagentTracker; readonly mcp: SessionMcpHandle },
 ): SessionNotification['update'][] {
   switch (event.type) {
     case 'assistant/message':
@@ -1552,27 +1648,35 @@ function projectEvent(
       // settlement's token accounting is new here.
       return event.data.usage === undefined
         ? []
-        : projectUsage(record, event.data.turn, event.data.step, event.data.usage)
+        : projectUsageSample(record.usage, event.data.turn, event.data.step, event.data.usage)
     case 'assistant/attempt':
       // Log-only evidence of a failed, retried, or abandoned attempt. It is not
       // model-visible surface, so it must never reach the editor as a message.
       return []
     case 'tool/call': {
-      const view = (record.presenter as ToolPresenter).call(event.data.callId, event.data.name, event.data.arguments)
-      return [projectToolCall(event.data.callId, view, record.terminal)]
+      const mcpIdentity = live?.mcp.resolveToolIdentity(event.data.name)
+      const view = (record.presenter as ToolPresenter).call(
+        event.data.callId,
+        event.data.name,
+        event.data.arguments,
+        mcpIdentity,
+      )
+      return [projectToolCall(event.data.callId, view, record.terminal, mcpIdentity)]
     }
     case 'tool/result': {
       if (event.surfaceOp !== undefined && event.surfaceOp !== 'append') return []
       const message = event.data.message
       const isError = message.isError === true
-      const view = (record.presenter as ToolPresenter).result(
+      const presenter = record.presenter as ToolPresenter
+      const mcpIdentity = presenter.identityOf(message.toolCallId)
+      const view = presenter.result(
         message.toolCallId,
         message.content as ContentBlock[],
         isError,
         event.data.meta,
       )
-      const update = projectToolResult(message.toolCallId, view, isError, record.terminal)
-      const delegated = delegations?.parentResult(record.agent as Agent, message.toolCallId, update, isError)
+      const update = projectToolResult(message.toolCallId, view, isError, record.terminal, mcpIdentity)
+      const delegated = live?.delegations.parentResult(record.agent as Agent, message.toolCallId, update, isError)
       return [delegated ?? update]
     }
     case 'todo/write':
@@ -1589,6 +1693,10 @@ function projectEvent(
         ? []
         : [{ sessionUpdate: 'usage_update', size: record.usage.size, used: record.usage.used }]
     }
+    case 'compaction/end':
+      return event.data.error !== undefined
+        ? []
+        : projectCompactionUsage(ctx, record.session, record.usage)
     default:
       return []
   }
@@ -1605,6 +1713,7 @@ async function replayHistory(
   let lastTitle: Extract<SessionEvent, { type: 'session/title' }> | undefined
   let lastContext: Extract<SessionEvent, { type: 'request/context' }> | undefined
   let lastUsage: Extract<SessionEvent, { type: 'assistant/message' }> | undefined
+  let lastCompactionEndSeq: SessionEvent['seq'] | undefined
 
   for (const event of events) {
     switch (event.type) {
@@ -1624,7 +1733,7 @@ async function replayHistory(
         break
       case 'tool/call':
       case 'tool/result':
-        updates.push(...projectEvent(record, event))
+        updates.push(...projectEvent(ctx, record, event))
         break
       case 'todo/write':
         lastPlan = event
@@ -1634,6 +1743,9 @@ async function replayHistory(
         break
       case 'request/context':
         lastContext = event
+        break
+      case 'compaction/end':
+        if (event.data.error === undefined) lastCompactionEndSeq = event.seq
         break
       default:
         // Other durable events do not have an ACP history projection.
@@ -1652,8 +1764,11 @@ async function replayHistory(
     })
   }
   record.usage.size = lastContext?.data.contextWindow
-  if (lastUsage?.data.usage !== undefined) {
-    updates.push(...projectUsage(record, lastUsage.data.turn, lastUsage.data.step, lastUsage.data.usage))
+  if (lastUsage?.data.usage !== undefined
+    && (lastCompactionEndSeq === undefined || lastUsage.seq > lastCompactionEndSeq)) {
+    updates.push(...projectUsageSample(record.usage, lastUsage.data.turn, lastUsage.data.step, lastUsage.data.usage))
+  } else if (lastCompactionEndSeq !== undefined) {
+    updates.push(...projectCompactionUsage(ctx, record.session, record.usage))
   }
   return updates
 }
@@ -1721,24 +1836,6 @@ function validateReplayableHistory(events: readonly SessionEvent[]): void {
       }
     }
   }
-}
-
-function projectUsage(
-  record: SessionRecord,
-  turn: number,
-  step: number,
-  usage: TokenUsage,
-): SessionNotification['update'][] {
-  const used = usage.inputTokens
-    + (usage.cacheReadTokens ?? 0)
-    + (usage.cacheWriteTokens ?? 0)
-  const sample = `${turn}:${step}:${used}`
-  if (record.usage.lastSample === sample) return []
-  record.usage.lastSample = sample
-  record.usage.used = used
-  return record.usage.size === undefined
-    ? []
-    : [{ sessionUpdate: 'usage_update', size: record.usage.size, used }]
 }
 
 function assistantMessageId(sessionId: SessionId, turn: number, step: number): string {

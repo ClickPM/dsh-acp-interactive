@@ -53,7 +53,7 @@ stdout 仅传输 JSON-RPC 的约束。
 
 插件实现 `initialize`、`session/new`、`session/prompt`、`session/cancel`、`session/list`、`session/load`、`session/resume` 和 `session/close`。`initialize` 接受发送 `protocolVersion >= 1` 的 v2/v1 混合客户端（当缺少 `clientInfo` 或 `clientCapabilities` 时回退读取 v2 的 `info` 与 `capabilities`），并统一返回 `protocolVersion: 1`。文本与 reasoning 增量会立即流式发送。工具调用读取每个工具的 `presentCall`、`presentResult` 和持久化的 `presentationMeta`；`generic`、`diff` 和 `terminal` 意图无需按工具名分支即可映射为 ACP 卡片。Editor profile 的 `glob`／`grep` 由 Harness 的已发布 filesystem-search 插件和随包 ripgrep 执行，仍走相同通用投影。通过 `subagent` 或 `subagent_fork` 工具发起的委托会启动一条受管 activation（`delivery: 'parent'`）并生成同类卡片：初始标题在 `subagent/catalog` 缺失时回退读取子 session 的 `subagent/descriptor`，start 后到达的 `subagent/catalog`（v3）会更新卡片，父 `tool/result` 成功返回时卡片保持 `in_progress` 状态并持续把子 agent 事件折叠为有界 transcript，直到 `subagent/end` 到来才连同子 agent 最终输出一并结算。`todo/write`、`session/title`、请求容量、provider 用量以及命令注册表变化会更新对应的客户端 session。
 
-无状态探针客户端（`clientName === 't3-code-provider-test'` 或 `'t3-code-provider-probe'`）以 `mcpServers: []` 发起 `session/new` 时，仍经过参数与凭据校验，随后仅通过 `ctx.sessions.prepare` 构造未物化的内存 `Session`（不调用 `agents.create()`），正常返回 `configOptions`、`modes` 与 `available_commands_update`，并在取消、关闭或拆卸后在 `$DSH_HOME/acp-sessions` 下不留任何文件；若之后实际收到 `prompt`、`setSessionConfigOption` 或 `setSessionMode`，再惰性创建对应的 `Agent`。
+无状态探针客户端（`clientName === 't3-code-provider-test'` 或 `'t3-code-provider-probe'`）以 `mcpServers: []` 发起 `session/new` 时，仍经过参数与凭据校验，随后仅通过 `ctx.sessions.prepare` 构造未物化的内存 `Session`（不调用 `agents.create()`），正常返回 `configOptions`、`modes` 与 `available_commands_update`，并在取消、关闭或拆卸后在 `$DSH_HOME/acp-sessions` 下不留任何文件。探测期间通过校验的模型与思考档位只保存在该会话的内存中。首次提示、权限预设或模式变更时才创建 `Agent` 并应用暂存选择。
 
 新会话收到第一条合格的文字提示后，会先发布 Harness 的即时确定性回退标题，再异步使用该次主请求已记录的精确 provider/model route 概括标题。模型结果作为新的 `session/title` 事件持久化并通过 `session_info_update` 替换客户端标题；包内组合将 `maxOutputTokens` 设为 `4096`、`timeoutMs` 设为 `60000` 以为思考模型留足输出上限，生成失败、超时或输入超过 4096 字节时保留回退标题，不影响主 agent 响应。后续提示不会自动反复改名。
 
@@ -63,9 +63,13 @@ stdout 仅传输 JSON-RPC 的约束。
 
 MCP 配置是在线、完整且逐 session 归属的。声明通过 `McpClient.Config` 规范化（`closeTimeoutMs: 5000`、`expandTemplates: false`、`toolCallTimeoutMs: 60000`、`failOnStartupError: true`）。Stdio command 直接以 executable 加 argv（`shell: false`，支持路径含空格）传递，不经过 shell 拼接；显式零原型 env（如 `T3_ACP_MCP_ENDPOINT`、`T3_ACP_MCP_AUTHORIZATION`）和 HTTP headers 叠加在去敏后的父环境之上，不会持久化到 session log，也不会进入模型上下文。MCP SDK `2.2.0` 自动协商协议版本（遇到 `server/discover -> -32601` 时回退至 `initialize`）。支持稳定 ACP v1 的 stdio 与 HTTP transport；SSE、ACP 代理 MCP 和未知变体会明确失败。初始连接或工具发现失败会使整个创建／恢复事务失败，并回滚此前已经启动的全部 server。Load/resume 只采用当前请求的完整配置，因此省略、移除、更换或启动失败的 server 都不会继承旧连接。确定性的 `mcp__<server>__<tool>` 名称在恢复后保持稳定，同时逐 session 私有 Cordis root 允许两个 session 使用同名 server 而不共享工具。此外，用户通过 `$DSH_HOME/cordis.patch.yml` 的 `- insert:` 挂载的根级 `@deepseek-ai/dsh-mcp-client` 插件由 `dsh-app-boot` 原生加载并由各 session 与进程内 subagent 继承；非探针 `session/new`、`session/load`、`session/resume` 以及探针惰性物化在创建 agent 前会有界且可取消地等待初始 Loader 启动完成（默认上限 `10000ms`，可通过 `startupReadyTimeoutMs` 调整），既保证首轮工具可见，又不会因远端挂起阻塞探针、会话或 `stdin` EOF 退出；当客户端在某个 session 中显式传入同名 `serverName` 时，该 session 会遮蔽同命名空间的根级工具与 server instructions，不影响其他 session。详见 [Agent Note](agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md)。
 
+实时工具卡片只在能从会话 MCP 注册记录核实身份时提供 `_meta.serverId` 与 `_meta.toolName`。历史重放和有损改名不补写身份。T3 的普通工具和终端文本预览保留末尾 32,768 个 UTF-16 代码单元并提示截断，结构化 diff、持久记录和模型输入保持完整。成功压缩后的上下文用量来自已组合的 `tokenMeter`，下一次模型样本会覆盖该值。
+
 个人统一配置可放在客户端侧，但不是本包的运行依赖。例如 Zed 的 `context_servers` 可把每个服务配置为 `agent-config-mcp serve <service-id>`，随后通过标准 ACP `mcpServers` 传入本包；本包仍只消费协议记录，不读取个人目录或识别该命令。独立 Harness WebUI 若使用自己的 agent-config consumer，必须在每个 agent 的私有 Cordis root 中另建连接，而且不能把该 consumer 加入本包的 `config/cordis.yml`。因此 Zed ACP 与 `npx dsh` WebUI 可以共享静态服务定义和凭据引用，但不共享 MCP Client、transport、工具注册表、session ID、取消信号、子进程或重连任务。完整边界见 [Agent Note](agent-notes/2026-09-07-agent-config-integration.md)。
 
 ACP 命令目录会合并精确 agent 的 `ctx.commands` 视图，以及按其 cwd 与 scope 发现的 `userInvocable` skill。真实命令与同名 skill 冲突时由命令胜出。`commands/change` 和 `skills/change` 会触发按 session 的完整替换更新；skill 观察不完整或失败时保留上一次完整条目，完整空结果会删除旧条目。以 `/<skill-name>` 开头的输入若仍能解析为用户可调用定义，就进入普通用户消息路径，由 `@deepseek-ai/dsh-tool-skill` 完成标准、已落账的 `agent/pre-step` 注入。未知斜杠名称仍是未知命令；仅限模型的 skill 既不公布，也不接受为 ACP 显式 skill 调用。
+
+T3 的 Skills 列表使用 `$name`。适配器只在用户正文中识别独立标记，并按当前会话及工作目录校验后换成 Harness 的 `/name`。因此 `session/load` 重放的消息使用斜杠形式。T3 的单选表单通过可选的 `qN_other` 合并补充答案，多选题和其他客户端保留 `qN_custom`。
 
 命令目录本身不声明领域命令；包内 editor profile 挂载 `/permission`、`/plan`、`/compact`、`/goal` 和 `/feedback` 及其对应 domain/provider，目录仍只从实际的 `ctx.commands.register()` 动态发现。该 bridge 只执行已注册的 command，不把模型工具误当作斜杠命令。
 
@@ -77,7 +81,7 @@ ACP 命令目录会合并精确 agent 的 `ctx.commands` 视图，以及按其 c
 
 ## Session 配置
 
-`session/new`、`session/load` 和 `session/resume` 返回完整的 ACP `configOptions` 列表。模型 selector 按 provider 对各 adapter 的建议目录分组，每个值编码完整的 provider/model route。选择状态通过 agent 安装阶段挂载的 `installModelSelection(agentCtx)` 与 `agent.model.current()` / `agent.model.select(...)` 读写（未物化探针回退至部署默认值），因此所选 route 在下一个进入 prompt assembly 的 model step 生效；已经进入 assembly 或正在运行的 step 保留已捕获 route。恢复的 session 使用最后一条已记录的选择或 request header；若目录不再公布该 route，它仍作为 current-only 行显示，不会被组合默认值替换。客户端提交不在当前目录中的值会被拒绝。
+`session/new`、`session/load` 和 `session/resume` 返回完整的 ACP `configOptions` 列表。模型 selector 按 provider 对各 adapter 的建议目录分组，每个值编码完整的 provider/model route。选择状态通过 agent 安装阶段挂载的 `installModelSelection(agentCtx)` 与 `agent.model.current()` / `agent.model.select(...)` 读写（未物化探针优先读取暂存选择，其次使用部署默认值），因此所选 route 在下一个进入 prompt assembly 的 model step 生效；已经进入 assembly 或正在运行的 step 保留已捕获 route。恢复的 session 使用最后一条已记录的选择或 request header；若目录不再公布该 route，它仍作为 current-only 行显示，不会被组合默认值替换。客户端提交不在当前目录中的值会被拒绝。
 
 配置投影接受 ACP 1.x 的 `model_config` category，并按客户端 `session.configOptions.boolean` 能力协商 boolean option。当前组合没有真实 boolean 领域配置，因此不会制造或公布开关；未知 boolean 配置与错误值类型均明确拒绝。
 

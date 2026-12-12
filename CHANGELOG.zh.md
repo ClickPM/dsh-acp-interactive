@@ -2,6 +2,17 @@
 
 [dsh-acp-interactive](README.zh.md) 的版本说明。English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2.0.0
+
+**DeepSeek Harness · T3 Code 特别适配版**。T3 Code 成为首要客户端。npm 包名、启动命令、数据目录和 ACP v1 兼容性保持不变。继续使用 DeepSeek Harness `0.2.2-rc.5` 和 ACP SDK `1.4.0`。
+
+- 随 npm 包和 GitHub Release 提供 **DSH Clawd** 明暗主题与粒子动效。导入后，鲸鱼图标只替换模型选择器中 `dsh-acp-interactive` 实例的通用 ACP 图标。
+- 区分同名模型，按模型提供思考档位。无 MCP 的 T3 探针切换模型和档位后关闭不留空会话，首次正式请求使用所选配置。
+- T3 的单选卡片支持直接填写其他答案。评审计划后同步模式，权限策略保持独立。Skills 列表中的 `$name` 在当前目录和会话中校验后转为 Harness 的 `/name`。
+- 隔离同一会话中的多个 MCP 服务，在工具卡片上标记可验证的来源。取消父任务时等待后代任务结束，压缩后刷新上下文用量，缩短 T3 长日志预览并保留完整工具记录。
+
+**升级提示**　安装 `deepseekharness-acp-interactive@2.0.0` 后重启代理。T3 会把独立的 `$name` 识别为技能调用，字面示例请使用行内代码。主题需要在 T3 的 **Settings → Themes** 中手动导入。
+
 ## 1.5.1
 
 `1.5.1` 修复用户补丁插件与本地凭据的启动就绪竞态，并补充按模型粒度的思考档位元数据与同名 MCP 遮蔽。组合的 DeepSeek Harness 基线保持在 `0.2.2-rc.5`，ACP SDK 保持 `1.4.0`。

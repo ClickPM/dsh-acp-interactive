@@ -4,6 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
 import SubagentRuntime, { SubagentRunId, type SubagentRunEndInfo, type SubagentRunInfo } from '@deepseek-ai/dsh-subagent'
+import * as forkProvider from '@deepseek-ai/dsh-subagent-fork-in-process'
 import * as spawnProvider from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import * as toolSubagent from '@deepseek-ai/dsh-tool-subagent'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -382,6 +383,173 @@ describe('interactive ACP subagent projection', () => {
     await expect(prompt).resolves.toEqual({ stopReason: 'cancelled' })
     expect(harness.ctx.agents.list()).toEqual([])
   })
+
+  it('settles cancelled nested subagents before prompt resolves and suppresses post-cancel wakeups', async () => {
+    let postCancelCalls = 0
+    let cancelSent = false
+    harness = await makeHarness(routeTurns((last, lastText, hasUserText) => {
+      if (cancelSent) postCancelCalls += 1
+      if (lastText.startsWith('nest')) return delegate('delegate-1', 'Outer task', 'outer')
+      if (lastText.startsWith('outer')) return delegate('nested-1', 'Inner task', 'inner')
+      if (lastText.startsWith('inner')) return 'hang'
+      if (last?.role === 'tool' && hasUserText('outer') && !hasUserText('nest')) return 'hang'
+      if (last?.role === 'tool') return textResponse('')
+      return textResponse('done')
+    }))
+    await composeSubagents(harness)
+    const sessionId = await newSession(harness)
+
+    const prompt = harness.client.prompt({ sessionId, prompt: [{ type: 'text', text: 'nest' }] })
+    // Wait until root + direct child + grandchild are all live and the grandchild is streaming/hanging.
+    await vi.waitFor(() => {
+      expect(harness!.ctx.agents.list()).toHaveLength(3)
+      const cards = cardUpdates(ownUpdates(harness!, sessionId), 'delegate-1')
+      expect(cards.some(update => transcript(update).includes('Subagent `spawn`: Inner task'))).toBe(true)
+    })
+
+    cancelSent = true
+    await harness.client.cancel({ sessionId })
+    await expect(prompt).resolves.toEqual({ stopReason: 'cancelled' })
+
+    // Before prompt returned, both descendants had already stopped and the parent card was already failed.
+    expect(harness.ctx.agents.list().map(agent => agent.id)).toEqual([sessionId])
+    const settled = cardUpdates(ownUpdates(harness, sessionId), 'delegate-1').at(-1)!
+    expect(settled.status).toBe('failed')
+    expect(transcript(settled)).toContain('  - ✗ Subagent aborted')
+    expect(transcript(settled)).toContain('- ✗ Subagent aborted')
+    expect(meta(settled)).toMatchObject({ stop_reason: 'aborted' })
+
+    // Give any would-be wakeup turn a chance to fire; none may run after cancellation.
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(postCancelCalls).toBe(0)
+  })
+
+  it('isolates concurrent subagent cancellation between two root sessions and attributes subagent_fork', async () => {
+    const releaseB = Promise.withResolvers<void>()
+    harness = await makeHarness(routeTurns((last, lastText) => {
+      if (lastText.startsWith('start-a')) return delegate('call-a', 'Task A', 'work-a')
+      if (lastText.startsWith('start-b')) {
+        return [
+          ...toolCall('call-b', 'subagent_fork', JSON.stringify({ description: 'Fork B', prompt: 'work-b' })),
+          { type: 'finish', reason: { kind: 'tool-calls' } },
+        ]
+      }
+      if (lastText.startsWith('work-a')) return 'hang'
+      if (lastText.startsWith('work-b')) return textResponse('forked-b-answer')
+      if (last?.role === 'tool') return textResponse('')
+      return textResponse('root-done')
+    }))
+    await composeSubagents(harness)
+    await harness.ctx.plugin(forkProvider, { providerName: 'fork' })
+    await harness.ctx.plugin(toolSubagent, {
+      provider: 'fork',
+      toolName: 'subagent_fork',
+      maxDepth: 2,
+    })
+    const stream = harness.adapter.stream.bind(harness.adapter)
+    vi.spyOn(harness.adapter, 'stream').mockImplementation(async function* (options) {
+      if (options.messages.some(m => m.role === 'user' && messageText(m).startsWith('work-b'))) {
+        await releaseB.promise
+      }
+      yield* stream(options)
+    })
+
+    await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+    const sessionA = (await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })).sessionId
+    const sessionB = (await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })).sessionId
+
+    const promptA = harness.client.prompt({ sessionId: sessionA, prompt: [{ type: 'text', text: 'start-a' }] })
+    const promptB = harness.client.prompt({ sessionId: sessionB, prompt: [{ type: 'text', text: 'start-b' }] })
+
+    await vi.waitFor(() => {
+      expect(cardUpdates(ownUpdates(harness!, sessionA), 'call-a').some(u => u.title === 'Task A')).toBe(true)
+      expect(cardUpdates(ownUpdates(harness!, sessionB), 'call-b').some(u => u.title === 'Fork B')).toBe(true)
+    })
+
+    // Cancelling A settles A immediately without disturbing B's forked child.
+    await harness.client.cancel({ sessionId: sessionA })
+    await expect(promptA).resolves.toEqual({ stopReason: 'cancelled' })
+    expect(cardUpdates(ownUpdates(harness, sessionA), 'call-a').at(-1)?.status).toBe('failed')
+
+    releaseB.resolve()
+    await expect(promptB).resolves.toEqual({ stopReason: 'end_turn' })
+    const settledB = cardUpdates(ownUpdates(harness, sessionB), 'call-b').at(-1)!
+    expect(settledB.status).toBe('completed')
+    expect(meta(settledB)).toMatchObject({ provider: 'fork', label: 'Fork B', stop_reason: 'completed' })
+    expect(resultText(settledB, 1)).toBe('forked-b-answer')
+  })
+
+  it('interrupts a descendant whose subagent/start races after cancellation is requested', async () => {
+    harness = await makeHarness(routeTurns((last, lastText) => {
+      if (lastText.startsWith('delegate')) return delegate('delegate-1', 'Slow task', 'wait')
+      if (lastText.startsWith('wait')) return 'hang'
+      if (last?.role === 'tool') return textResponse('')
+      return textResponse('done')
+    }))
+    await composeSubagents(harness)
+    const sessionId = await newSession(harness)
+    const rootAgent = harness.ctx.agents.get(SessionId(sessionId))!
+    const originalInterrupt = harness.ctx.subagents.interrupt.bind(harness.ctx.subagents)
+    const interruptSpy = vi.spyOn(harness.ctx.subagents, 'interrupt')
+
+    const prompt = harness.client.prompt({ sessionId, prompt: [{ type: 'text', text: 'delegate' }] })
+    await vi.waitFor(() => { expect(harness!.ctx.agents.list()).toHaveLength(2) })
+    const child = harness.ctx.agents.list().find(candidate => candidate.id !== sessionId)!
+
+    // Simulate a racing grandchild start published right when the root's cancel reaches interrupt().
+    const emit = harness.ctx as unknown as { emit(name: string, ...args: unknown[]): void }
+    const racingGrand = {
+      id: SessionId('racing-grand'),
+      session: { id: SessionId('racing-grand'), header: { id: SessionId('racing-grand'), parentSession: child.id } },
+    } as unknown as Agent
+    const getAgent = harness.ctx.agents.get.bind(harness.ctx.agents)
+    vi.spyOn(harness.ctx.agents, 'get').mockImplementation(id => id === racingGrand.id ? racingGrand : getAgent(id))
+    const racingTool = defineContentToolFixture({
+      name: 'race_delegate',
+      description: 'Emit racing start',
+      parameters: {},
+      execute: () => {
+        emit.emit('subagent/start', {
+          runId: SubagentRunId('race-run'),
+          provider: 'spawn',
+          parentSessionId: child.id,
+          id: racingGrand.id,
+          local: true,
+        })
+        return Promise.resolve([{ type: 'text', text: 'ok' }])
+      },
+    })
+    harness.ctx.tools.register(racingTool)
+
+    let raceFired = false
+    interruptSpy.mockImplementation((targetId, authority) => {
+      if (targetId === racingGrand.id) {
+        emit.emit('subagent/end', {
+          runId: SubagentRunId('race-run'),
+          provider: 'spawn',
+          parentSessionId: child.id,
+          id: racingGrand.id,
+          local: true,
+          stopReason: 'aborted',
+        })
+        return
+      }
+      if (targetId === child.id && !raceFired) {
+        raceFired = true
+        void harness!.ctx.tools.execute({
+          agent: child,
+          calls: [{ type: 'tool-call', id: ToolCallId('race-call'), name: 'race_delegate', arguments: '{}' }],
+          signal: new AbortController().signal,
+        }).then(() => { originalInterrupt(targetId, authority) })
+        return
+      }
+      originalInterrupt(targetId, authority)
+    })
+
+    await harness.client.cancel({ sessionId })
+    await expect(prompt).resolves.toEqual({ stopReason: 'cancelled' })
+    expect(interruptSpy).toHaveBeenCalledWith(racingGrand.id, { kind: 'ancestor', agent: rootAgent })
+  })
 })
 
 describe('subagent tracker', () => {
@@ -678,6 +846,7 @@ describe('subagent tracker', () => {
       sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', _meta: { tag: 1 },
     }, false)
     expect(inProgress?.status).toBe('in_progress')
+    tracked.end({ ...endInfo('grand', 'aborted') })
     const settledEmptyFail = tracked.end({ ...endInfo('desc-child', 'aborted') })!
     expect(settledEmptyFail.update).toMatchObject({
       status: 'failed',
@@ -717,5 +886,43 @@ describe('subagent tracker', () => {
     expect(rawCard.settle({
       sessionUpdate: 'tool_call_update', toolCallId: 'raw', status: 'completed',
     }).status).toBe('completed')
+  })
+
+  it('tracks active descendants independently of the parent card and result order', () => {
+    const tracked = tracker()
+    const root = agent('root')
+    const isRoot = (candidate: Agent): boolean => candidate === root
+    tracked.runDelegation({ agent: root, callId: ToolCallId('c1') }, () => (
+      tracked.start(startInfo('child-1'), agent('child-1', 'root'), isRoot)
+    ))
+    tracked.end(endInfo('child-1', 'aborted'))
+    expect(tracked.activeChildIds(root)).toEqual([])
+    expect(tracked.parentResult(root, ToolCallId('c1'), {
+      sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed',
+    }, false)?.status).toBe('failed')
+
+    // When a direct child ends before its descendant finishes, the card stays open until the descendant ends.
+    const parentChild = agent('outer-first', 'root')
+    const nestedChild = agent('inner-second', 'outer-first')
+    tracked.runDelegation({ agent: root, callId: ToolCallId('nest-call') }, () => (
+      tracked.start(startInfo('outer-first'), parentChild, isRoot)
+    ))
+    tracked.childEvent(session('outer-first'), callEvent('inner-call', 'subagent'))
+    tracked.runDelegation({ agent: parentChild, callId: ToolCallId('inner-call') }, () => (
+      tracked.start(startInfo('inner-second', 'spawn', 'outer-first'), nestedChild, isRoot)
+    ))
+    expect(tracked.parentResult(root, ToolCallId('nest-call'), {
+      sessionUpdate: 'tool_call_update', toolCallId: 'nest-call', status: 'completed',
+    }, false)?.status).toBe('in_progress')
+
+    const outerProgress = tracked.end(endInfo('outer-first', 'aborted'))!
+    expect(outerProgress.update.status).toBeUndefined()
+    expect(tracked.activeChildIds(root)).toEqual(['inner-second'])
+
+    const innerFinal = tracked.end(endInfo('inner-second', 'aborted'))!
+    expect(innerFinal.update.status).toBe('failed')
+    expect(innerFinal.card.render()).toContain('- ✗ Subagent aborted')
+    expect(innerFinal.card.render()).toContain('  - ✗ Subagent aborted')
+    expect(tracked.activeChildIds(root)).toEqual([])
   })
 })

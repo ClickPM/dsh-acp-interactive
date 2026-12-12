@@ -28,16 +28,28 @@ export function planModeDirectory(ctx: Context): PlanModeDirectory | undefined {
 }
 
 /**
+ * Read the effective ACP mode id (pending selection if queued, else committed state).
+ * @param ctx - composition that may provide plan mode.
+ * @param target - live agent or prepared session whose mode is read.
+ * @returns `'plan'`, `'default'`, or undefined when plan mode is absent.
+ */
+export function currentModeId(ctx: Context, target: Agent | Session): string | undefined {
+  const planMode = planModeDirectory(ctx)
+  if (planMode === undefined) return undefined
+  const agent = 'header' in target ? ({ session: target } as Agent) : target
+  const state = planMode.get(agent)
+  return (state.pending ?? state.active) ? PLAN_MODE_ID : DEFAULT_MODE_ID
+}
+
+/**
  * Build initial ACP mode state, or omit modes when plan mode is not composed.
  * @param ctx - composition that may provide plan mode.
  * @param target - live agent or prepared session whose mode is projected.
  * @returns ACP mode state, or undefined when the capability is absent.
  */
 export function sessionModes(ctx: Context, target: Agent | Session): SessionModeState | undefined {
-  const planMode = planModeDirectory(ctx)
-  if (planMode === undefined) return undefined
-  const agent = 'header' in target ? ({ session: target } as Agent) : target
-  const state = planMode.get(agent)
+  const modeId = currentModeId(ctx, target)
+  if (modeId === undefined) return undefined
   return {
     availableModes: [
       {
@@ -51,6 +63,6 @@ export function sessionModes(ctx: Context, target: Agent | Session): SessionMode
         description: 'Develop and review a plan before carrying it out.',
       },
     ],
-    currentModeId: (state.pending ?? state.active) ? PLAN_MODE_ID : DEFAULT_MODE_ID,
+    currentModeId: modeId,
   }
 }

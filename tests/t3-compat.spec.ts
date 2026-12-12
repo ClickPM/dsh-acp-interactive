@@ -363,7 +363,7 @@ describe('T3 Code ACP integration compatibility', () => {
     })).rejects.toThrow(/unknown session mode/)
     expect(harness.ctx.agents.list()).toEqual([])
 
-    // Lazy materialization through setSessionConfigOption(model), permission, setSessionMode, and prompt.
+    // Probe stages model/reasoning config without materializing, then lazily materializes on permission/mode/prompt.
     const materializedProbe = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
     expect(harness.ctx.agents.get(SessionId(materializedProbe.sessionId))).toBeUndefined()
     await harness.client.setSessionConfigOption({
@@ -371,12 +371,20 @@ describe('T3 Code ACP integration compatibility', () => {
       configId: 'model',
       value: 'mock:alternate',
     })
-    expect(harness.ctx.agents.get(SessionId(materializedProbe.sessionId))).toBeDefined()
+    expect(harness.ctx.agents.get(SessionId(materializedProbe.sessionId))).toBeUndefined()
+    await harness.client.setSessionConfigOption({
+      sessionId: materializedProbe.sessionId,
+      configId: 'reasoning_effort',
+      value: 'effort:high',
+    })
+    expect(harness.ctx.agents.get(SessionId(materializedProbe.sessionId))).toBeUndefined()
+    expect(harness.persisted.size).toBe(0)
     await harness.client.setSessionConfigOption({
       sessionId: materializedProbe.sessionId,
       configId: 'permission',
       value: 'auto',
     })
+    expect(harness.ctx.agents.get(SessionId(materializedProbe.sessionId))).toBeDefined()
     await harness.client.setSessionMode({
       sessionId: materializedProbe.sessionId,
       modeId: 'plan',
@@ -386,6 +394,7 @@ describe('T3 Code ACP integration compatibility', () => {
       prompt: [{ type: 'text', text: 'hello' }],
     })).resolves.toEqual({ stopReason: 'end_turn' })
     expect(harness.adapter.requests[0]?.model).toBe('alternate')
+    expect(harness.adapter.requests[0]?.reasoningEffort).toBe('high')
 
     // Lazy materialization directly from prompt + concurrent materialization serialization.
     const createOrig = harness.ctx.agents.create.bind(harness.ctx.agents)
@@ -766,6 +775,7 @@ describe('T3 Code ACP integration compatibility', () => {
       await vi.waitFor(() => {
         expect(messages.some(msg => msg.id === 7)).toBe(true)
       }, { timeout: 5_000 })
+      expect(await listFilesRecursive(sessions)).toEqual([])
     } finally {
       child.kill('SIGTERM')
       await new Promise<void>(r => child.once('close', () => r()))

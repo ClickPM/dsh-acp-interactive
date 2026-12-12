@@ -1,8 +1,8 @@
-# 上游贴合、公开 CI 与 Zed 验证规范
+# 上游贴合、公开 CI 与客户端验证规范
 
 中文 | [English](upstream-alignment.en.md)
 
-本文定义 `dsh-acp-interactive` 在 `1.0.3` 之后的产品方向和质量优化顺序。项目不以追赶其他社区 ACP 实现的功能数量为目标，而以贴近已发布的 DeepSeek Harness 架构、提供可审计的独立发行包、建立公开持续验证和提供真实 Zed 使用证据为优先事项。
+本文定义 `dsh-acp-interactive` 在 `1.0.3` 之后的产品方向和质量优化顺序。项目不以追赶其他社区 ACP 实现的功能数量为目标，而以贴近已发布的 DeepSeek Harness 架构、提供可审计的独立发行包、建立公开持续验证和提供真实 T3 Code 使用证据并保持 Zed 兼容性为优先事项。
 
 相关架构决定见 [Upstream-Aligned Product Direction Agent Note](agent-notes/2026-09-08-upstream-aligned-product-direction.md)。具体协议能力仍以[设计说明](design.md)、[开发路线图](roadmap.md)和 [Zed 兼容矩阵](compatibility.md)为准。
 
@@ -36,7 +36,7 @@ ACP 层只拥有编辑器协议适配、能力协商、事件投影、连接输�
 
 session fork、LSP、未保存缓冲区、embedded context、compaction UI 或其他社区实现已经提供的能力，不自动进入本项目路线图。只有在以下条件成立时才评估：
 
-- Zed/ACP 存在明确且稳定的需求和协议面；
+- T3 Code 或其他受支持的 ACP 客户端存在明确需求和稳定的协议面；
 - Harness 上游已经提供适合复用的领域闭包；
 - editor profile 能维持安装独立性、能力协商和生命周期隔离；
 - 维护成本不会迫使 ACP transport 接管上游领域行为。
@@ -49,18 +49,18 @@ session fork、LSP、未保存缓冲区、embedded context、compaction UI 或�
 
 ### 6. 模型上下文与 UI 投影分离
 
-模型可见内容必须先由 Harness 写入 durable session log，再进入请求组装。只服务于 Zed UI 的 ACP message、thought、tool card、diff、terminal、plan、title、usage 和目录更新不进入模型上下文，也不能改变 Harness 的权限或文件访问边界。
+模型可见内容必须先由 Harness 写入 durable session log，再进入请求组装。只服务于客户端 UI 的 ACP message、thought、tool card、diff、terminal、plan、title、usage 和目录更新不进入模型上下文，也不能改变 Harness 的权限或文件访问边界。
 
 ### 7. 证据分级，不把推断写成实测
 
 文档必须区分：
 
 - schema/type 层协议兼容；
-- 模拟 Zed capabilities 的自动契约测试；
+- 模拟 T3 Code 或 Zed 能力的自动契约测试；
 - 真实打包 launcher 的 ACP 测试；
-- 真实 Zed Stable/Preview UI 人工验收。
+- 真实 T3 Code 或 Zed UI 人工验收。
 
-只有最后一层可以标记“真实 Zed 已验证”。从 Zed 源码、release notes 或 SDK 推导出的结论必须明确标记为契约或兼容性推断。
+只有最后一层可以标记对应客户端和版本已实测。源码分析、组件测试和 SDK 契约各自注明范围。
 
 ### 8. 来源与许可证采用最小、可审计处理
 
@@ -126,6 +126,10 @@ GitHub Actions 使用以下矩阵：
 
 README 应公开显示 npm version、CI 和许可证状态，但 badge 只能代表对应 workflow 实际执行的范围。
 
+## 真实 T3 Code 验证
+
+以安装后的本地命令分别验证无 MCP 的模型探测和携带 T3 MCP bridge 的真实线程。覆盖多供应商切换、思考档位、计划评审、权限、压缩、双线程取消隔离和恢复。分别记录默认主题与可选主题下的选择器结果，注明客户端、系统、Node、包版本及未测项。源码与组件验证进度见 [T3 适配记录](agent-notes/2026-12-11-t3-code.md)。
+
 ## 真实 Zed 验证
 
 ### 自动契约层
@@ -190,23 +194,23 @@ fixture 必须记录来源 Zed 版本和 commit，升级 fixture 时评审 capab
 
 验收：已支持上游与最新上游的状态不会混淆，任何升级都通过显式评审进入发行基线。
 
-### Q3：真实 Zed 验证
+### Q3：真实客户端验证
 
-- 建立版本化 Zed capability fixture；
+- 建立版本化 T3 Code 与 Zed capability fixture；
 - 增加契约测试；
-- 在 Stable/Preview 执行人工 smoke checklist；
+- 在 T3 Code 执行人工验收，按兼容性声明回归 Zed Stable/Preview；
 - 保存脱敏报告、截图或短视频。
 
-验收：Registry PR 和 README 可以链接到一次可复核的真实 Zed 验证，而不是只引用 release notes。
+验收：Registry PR 和 README 可以链接到对应版本的真实客户端验证记录。
 
 ### Q4：发行与 Registry 证据
 
 - 创建正式 GitHub Release；
 - 建立可审计、无长期 npm token 的发布流程；
-- 在 Registry PR 中链接公开 CI、上游基线和 Zed 报告；
+- 在 Registry PR 中链接公开 CI、上游基线和客户端报告；
 - 将项目描述聚焦为 composition-first、upstream-aligned，而不是功能最多。
 
-验收：Registry 审核者可以从公开链接确认包来源、测试、上游关系、认证和真实 Zed 行为。
+验收：Registry 审核者可以从公开链接确认包来源、测试、上游关系、认证和真实客户端行为。
 
 ## 当前非目标
 

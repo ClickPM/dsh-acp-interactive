@@ -1,7 +1,7 @@
 {
   "name": "deepseekharness-acp-interactive",
-  "version": "1.5.1",
-  "description": "Editor-facing Agent Client Protocol (ACP) server for Zed and other ACP clients, composed from published DeepSeek Harness plugins.",
+  "version": "2.0.0",
+  "description": "DeepSeek Harness for T3 Code with model and reasoning selectors, plan review, project skills, and the DSH Clawd theme. Supports ACP v1.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -26,11 +26,13 @@
       "default": "./lib/index.js"
     },
     "./bin": "./lib/bin.js",
+    "./integrations/t3/dsh-clawd.json": "./integrations/t3/dsh-clawd.json",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
     "config",
+    "integrations/t3/dsh-clawd.json",
     "docs",
     "README.md",
     "README.zh.md",
@@ -56,6 +58,7 @@
     "dsh-plugin",
     "acp",
     "agent-client-protocol",
+    "t3code",
     "zed"
   ],
   "dependencies": {

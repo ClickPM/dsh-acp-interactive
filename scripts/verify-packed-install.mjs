@@ -57,6 +57,11 @@ try {
     'utf8',
   ))
   const requireFromInstall = createRequire(join(installRoot, 'package.json'))
+  const themePath = 'integrations/t3/dsh-clawd.json'
+  const installedTheme = requireFromInstall.resolve(`deepseekharness-acp-interactive/${themePath}`)
+  if (!(await readFile(installedTheme)).equals(await readFile(join(repositoryRoot, themePath)))) {
+    throw new Error('packed T3 theme differs from the project artifact')
+  }
   for (const name of new Set([...packages, ...setupPackages])) {
     // Probe the owning package's manifest to prove the dependency installed, and
     // the specifier itself to prove a subpath companion's export really exists.
@@ -171,7 +176,7 @@ try {
     child.kill('SIGTERM')
     await new Promise(resolveClose => child.once('close', resolveClose))
   }
-  console.error(`Packed-install verification passed: ${packages.length} profile plugins and setup/MCP runtime dependencies resolved; terminal auth persisted a credential, and the installed launcher started and stopped a session MCP server.`)
+  console.error(`Packed-install verification passed. The bundled T3 theme matches the source. Resolved ${packages.length} profile plugins and setup/MCP runtime dependencies. Terminal auth persisted a credential, and the installed launcher started and stopped a session MCP server.`)
 } finally {
   await rm(root, { recursive: true, force: true })
 }

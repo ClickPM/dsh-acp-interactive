@@ -3,7 +3,15 @@ import { describe, expect, it } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolCallView, ToolDefinition, ToolResultView } from '@deepseek-ai/dsh-tools'
-import { projectToolCall, projectToolResult, ToolPresenter } from '../src/presentation.js'
+import {
+  boundToolCardText,
+  MAX_TOOL_CARD_TEXT_CHARS,
+  projectContent,
+  projectToolCall,
+  projectToolResult,
+  TOOL_CARD_TRUNCATION_MARKER,
+  ToolPresenter,
+} from '../src/presentation.js'
 
 const agent = {} as Agent
 const text = (value: string): ContentBlock[] => [{ type: 'text', text: value }]
@@ -269,5 +277,127 @@ describe('interactive ACP tool presentation', () => {
       .toThrow(/ToolCallView.card/)
     expect(() => projectToolResult('x', { card: 'future' } as never, false, { enabled: false, cwd: undefined }))
       .toThrow(/ToolResultView.card/)
+  })
+
+  it('attaches verified MCP identity metadata across call and result cards without clobbering existing _meta', () => {
+    const presenter = new ToolPresenter(registry({}), () => {}, agent)
+    const mcp = { serverId: 'team__docs', toolName: 'search' } as const
+    const callView = presenter.call('m1', 'mcp__team__docs__search', '{"q":"acp"}', mcp)
+    expect(presenter.identityOf('m1')).toEqual(mcp)
+    expect(presenter.identityOf('unknown')).toBeUndefined()
+
+    expect(projectToolCall('m1', callView, { enabled: false, cwd: work }, mcp)).toEqual({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'm1',
+      title: 'mcp__team__docs__search',
+      kind: 'other',
+      status: 'in_progress',
+      rawInput: { q: 'acp' },
+      _meta: { serverId: 'team__docs', toolName: 'search' },
+    })
+    const resultView = presenter.result('m1', text('found'), false)
+    expect(presenter.identityOf('m1')).toBeUndefined()
+    expect(projectToolResult('m1', resultView, false, { enabled: false, cwd: work }, mcp)).toEqual({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'm1',
+      status: 'completed',
+      content: [{ type: 'content', content: { type: 'text', text: 'found' } }],
+      _meta: { serverId: 'team__docs', toolName: 'search' },
+    })
+
+    // Diff and terminal cards merge verified MCP identity without dropping terminal metadata.
+    expect(projectToolCall('m-diff', {
+      card: 'diff', title: 'Edit a.js', diffs: [{ path: workFile, oldText: 'a', newText: 'b' }],
+    }, { enabled: false, cwd: work }, mcp)).toMatchObject({
+      _meta: { serverId: 'team__docs', toolName: 'search' },
+    })
+    expect(projectToolResult('m-diff', {
+      card: 'diff', diffs: [{ path: workFile, oldText: 'a', newText: 'b' }],
+    }, false, { enabled: false, cwd: work }, mcp)).toMatchObject({
+      _meta: { serverId: 'team__docs', toolName: 'search' },
+    })
+    expect(projectToolCall('m-term-on', {
+      card: 'terminal', title: 'run',
+    }, { enabled: true, cwd: work }, mcp)).toMatchObject({
+      _meta: { terminal_info: { terminal_id: 'm-term-on', cwd: work }, serverId: 'team__docs', toolName: 'search' },
+    })
+    expect(projectToolResult('m-term-on', {
+      card: 'terminal', output: 'ok\n', exitCode: 0,
+    }, false, { enabled: true, cwd: work }, mcp)).toMatchObject({
+      _meta: {
+        terminal_output: { terminal_id: 'm-term-on', data: 'ok\n' },
+        terminal_exit: { terminal_id: 'm-term-on', exit_code: 0 },
+        serverId: 'team__docs',
+        toolName: 'search',
+      },
+    })
+    expect(projectToolResult('m-term-off', {
+      card: 'terminal', output: 'ok\n', exitCode: 0,
+    }, false, { enabled: false, cwd: work }, mcp)).toMatchObject({
+      _meta: { serverId: 'team__docs', toolName: 'search' },
+    })
+  })
+
+  it('bounds long tool-card logs to their trailing window while preserving surrogate pairs and diffs', () => {
+    const short = 'short output'
+    expect(boundToolCardText(short)).toBe(short)
+
+    const longLog = `${'A'.repeat(MAX_TOOL_CARD_TEXT_CHARS + 500)}TAIL-ERROR-42`
+    const bounded = boundToolCardText(longLog, MAX_TOOL_CARD_TEXT_CHARS)
+    expect(bounded.startsWith(TOOL_CARD_TRUNCATION_MARKER)).toBe(true)
+    expect(bounded.endsWith('TAIL-ERROR-42')).toBe(true)
+    expect(bounded.length).toBe(TOOL_CARD_TRUNCATION_MARKER.length + MAX_TOOL_CARD_TEXT_CHARS)
+
+    // Never leave an orphaned UTF-16 low surrogate at the truncation cut boundary.
+    const emoji = '🚀' // 2 UTF-16 code units (\uD83D\uDE80)
+    const withSurrogateCut = `${emoji.repeat(4)}END` // length 11; slice(-10) starts on low surrogate
+    const surrogateBounded = boundToolCardText(withSurrogateCut, 10)
+    expect(surrogateBounded).toBe(`${TOOL_CARD_TRUNCATION_MARKER}${emoji.repeat(3)}END`)
+
+    // Multi-block projection keeps the trailing window across blocks and drops completely elided leading blocks.
+    const multi = projectContent([
+      { type: 'text', text: 'DROPPED-0' },
+      { type: 'text', text: '1234567890' },
+      { type: 'text', text: 'ABCDE' },
+    ], 8)
+    expect(multi).toEqual([
+      { type: 'content', content: { type: 'text', text: `${TOOL_CARD_TRUNCATION_MARKER}890` } },
+      { type: 'content', content: { type: 'text', text: 'ABCDE' } },
+    ])
+
+    expect(boundToolCardText(longLog, 0)).toBe(TOOL_CARD_TRUNCATION_MARKER)
+    expect(projectContent([{ type: 'text', text: longLog }], 0)).toEqual([
+      { type: 'content', content: { type: 'text', text: TOOL_CARD_TRUNCATION_MARKER } },
+    ])
+
+    // Only opted-in previews are bounded. Zed retains its full terminal output.
+    const terminalFallback = projectToolResult(
+      'big-term-fallback',
+      { card: 'terminal', output: `${longLog}\n\n`, exitCode: 1 },
+      true,
+      { enabled: false, cwd: work, maxTextChars: MAX_TOOL_CARD_TEXT_CHARS },
+    )
+    const fallbackText = (terminalFallback.content?.[0] as { content: { text: string } }).content.text
+    expect(fallbackText.startsWith(`\`\`\`console\n${TOOL_CARD_TRUNCATION_MARKER}`)).toBe(true)
+    expect(fallbackText.endsWith('TAIL-ERROR-42\n```')).toBe(true)
+
+    const terminalExt = projectToolResult(
+      'big-term-ext',
+      { card: 'terminal', output: longLog, exitCode: 1 },
+      true,
+      { enabled: true, cwd: work },
+    )
+    const extData = (terminalExt._meta?.terminal_output as { data: string }).data
+    expect(extData).toBe(longLog)
+
+    // Diffs remain verbatim so structured diff viewers are never corrupted.
+    const bigDiffText = 'x'.repeat(MAX_TOOL_CARD_TEXT_CHARS + 1_000)
+    const diffUpdate = projectToolResult(
+      'big-diff',
+      { card: 'diff', diffs: [{ path: workFile, oldText: 'old', newText: bigDiffText }] },
+      false,
+      { enabled: false, cwd: work },
+    )
+    expect((diffUpdate.content?.[0] as { newText: string }).newText).toBe(bigDiffText)
   })
 })

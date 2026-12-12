@@ -20,9 +20,63 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
 const HTTP_HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 
+/** Reliable MCP server/tool identity recorded from a session-owned MCP registration. */
+export interface McpToolIdentity {
+  readonly serverId: string
+  readonly toolName: string
+}
+
 /** A fully quiescent, idempotent session MCP teardown capability. */
 export interface SessionMcpHandle {
   dispose(): Promise<void>
+  resolveToolIdentity(publicName: string): McpToolIdentity | undefined
+}
+
+/** No-op MCP handle used when a session has no client-provided MCP servers. */
+export const EMPTY_SESSION_MCP: SessionMcpHandle = {
+  dispose: () => Promise.resolve(),
+  resolveToolIdentity: () => undefined,
+}
+
+/**
+ * Derive verified MCP card identity from a tool registered by `dsh-mcp-client`
+ * under this session's exact configured `serverName`.
+ */
+export function deriveSessionMcpIdentity(
+  serverName: string,
+  publicName: string,
+): McpToolIdentity | undefined {
+  const prefix = `mcp__${serverName}__`
+  if (!publicName.startsWith(prefix)) return undefined
+  const toolName = publicName.slice(prefix.length)
+  // dsh-mcp-client appends a 12-hex digest after normalizing or shortening a
+  // name. Its original spelling cannot be recovered from the registration.
+  if (toolName.length === 0 || /_[0-9a-f]{12}$/.test(toolName)) return undefined
+  return { serverId: serverName, toolName }
+}
+
+/**
+ * Wrap `agentCtx.tools.register` for one session-owned MCP server so only tools
+ * genuinely registered by that server populate this session's card-identity map.
+ */
+export function createScopedMcpTools(
+  agentTools: Pick<Context['tools'], 'register'>,
+  serverName: string,
+  identities: Map<string, McpToolIdentity>,
+): { register(definition: ToolDefinition): () => void } {
+  return {
+    register(definition: ToolDefinition): () => void {
+      const unregister = agentTools.register(definition)
+      const identity = deriveSessionMcpIdentity(serverName, definition.name)
+      if (identity !== undefined) identities.set(definition.name, identity)
+      return () => {
+        if (identity !== undefined && identities.get(definition.name) === identity) {
+          identities.delete(definition.name)
+        }
+        unregister()
+      }
+    },
+  }
 }
 
 /** Error caused by an ACP MCP configuration rather than a server failure. */
@@ -101,45 +155,38 @@ export function mapMcpServers(servers: readonly McpServer[], cwd: string): McpCl
   })
 }
 
+/** Close every private server, including slow peers of a failed transport. */
+export async function disposeMcpHosts(hosts: readonly Context[]): Promise<void> {
+  const results = await Promise.allSettled(hosts.map(async host => host.fiber.dispose()))
+  const failures = results.filter(result => result.status === 'rejected')
+  if (failures.length > 0) {
+    throw new AggregateError(failures.map(result => result.reason), 'session MCP teardown failed')
+  }
+}
+
 /**
  * Install every requested server before the unpublished agent is published.
- * A failure disposes the whole private host, rolling back earlier servers.
+ * A failure rolls back every private server host before returning.
  */
 export async function installSessionMcp(
   agentCtx: Context,
   configs: readonly McpClientConfig[],
   signal: AbortSignal,
 ): Promise<SessionMcpHandle> {
-  if (configs.length === 0) return { dispose: () => Promise.resolve() }
+  if (configs.length === 0) return EMPTY_SESSION_MCP
 
-  const host = new Context()
-  host.provide('tools', {
-    register: (definition: ToolDefinition) => agentCtx.tools.register(definition),
-  } as never)
+  const identities = new Map<string, McpToolIdentity>()
+  const serverHosts: Context[] = []
   const attachments = agentCtx.get('attachments')
-  if (attachments !== undefined) host.provide('attachments', attachments)
   const llm = agentCtx.get('llm')
-  /* v8 ignore next -- acp-interactive injects llm; retained for custom composition diagnostics. */
-  if (llm !== undefined) host.provide('llm', llm)
   const systemPrompt = agentCtx.get('systemPrompt')
-  /* v8 ignore next -- tools injects systemPrompt; retained for custom composition diagnostics. */
-  if (systemPrompt !== undefined) {
-    host.provide('systemPrompt', {
-      section: (section: Parameters<typeof systemPrompt.section>[0]) => {
-        const off = agentCtx.systemPrompt.section(section)
-        host.effect(() => off, 'acp-interactive.session-mcp.prompt-section')
-        return off
-      },
-      getSectionOrder: (orderName: Parameters<typeof systemPrompt.getSectionOrder>[0]) => (
-        systemPrompt.getSectionOrder(orderName)
-      ),
-    } as never)
-  }
 
   let disposing: Promise<void> | undefined
-  const dispose = (): Promise<void> => (disposing ??= host.fiber.dispose())
-  // Link the foreign private root to the agent scope. AgentHandle disposal
-  // cannot finish until the MCP supervisor has closed and unregistered.
+  const dispose = (): Promise<void> => (disposing ??= disposeMcpHosts(serverHosts).finally(() => {
+    identities.clear()
+  }))
+  // Link the foreign private roots to the agent scope. AgentHandle disposal
+  // cannot finish until every MCP supervisor has closed and unregistered.
   agentCtx.effect(() => dispose, 'acp-interactive.session-mcp')
   /* v8 ignore next -- the owning request awaits and reports the same disposal failure. */
   const abort = (): void => { void dispose().catch(() => undefined) }
@@ -147,13 +194,30 @@ export async function installSessionMcp(
   try {
     signal.throwIfAborted()
     for (const config of configs) {
+      const serverHost = new Context()
+      serverHosts.push(serverHost)
+      serverHost.provide('tools', createScopedMcpTools(agentCtx.tools, config.serverName, identities) as never)
+      if (attachments !== undefined) serverHost.provide('attachments', attachments)
+      /* v8 ignore next -- acp-interactive injects llm; retained for custom composition diagnostics. */
+      if (llm !== undefined) serverHost.provide('llm', llm)
+      /* v8 ignore next -- tools injects systemPrompt; retained for custom composition diagnostics. */
+      if (systemPrompt !== undefined) {
+        serverHost.provide('systemPrompt', {
+          section: (section: Parameters<typeof systemPrompt.section>[0]) => {
+            const off = agentCtx.systemPrompt.section(section)
+            serverHost.effect(() => off, 'acp-interactive.session-mcp.prompt-section')
+            return off
+          },
+          getSectionOrder: (orderName: Parameters<typeof systemPrompt.getSectionOrder>[0]) => (
+            systemPrompt.getSectionOrder(orderName)
+          ),
+        } as never)
+      }
       try {
-        // The package's public apply entry registers its supervisor effects
-        // before awaiting initial readiness. Calling it on this private root
-        // lets AbortSignal dispose those effects during an in-flight connect;
-        // Cordis child-fiber activation otherwise waits for apply to settle
-        // before it can begin unloading the same transport.
-        await McpClient.apply(host, config)
+        // Each server owns its own private root Fiber so multiple session MCP
+        // servers get independent status cells and AbortSignal can dispose
+        // in-flight connects immediately.
+        await McpClient.apply(serverHost, config)
       } catch {
         signal.throwIfAborted()
         throw new McpStartupError(config.serverName)
@@ -161,7 +225,10 @@ export async function installSessionMcp(
       signal.throwIfAborted()
     }
     installGlobalMcpShadow(agentCtx, configs)
-    return { dispose }
+    return {
+      dispose,
+      resolveToolIdentity: (publicName: string) => identities.get(publicName),
+    }
   } catch (error: unknown) {
     await dispose()
     signal.throwIfAborted()

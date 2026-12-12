@@ -365,9 +365,9 @@ export class SubagentTracker {
     const card = new SubagentCard(origin.agent, origin.callId, child.session.id, info.provider, label, identity?.name)
     const key = cardKey(origin.agent.session.id, origin.callId)
     const previous = this.cards.get(key)
-    if (previous !== undefined) this.unlink(previous)
     this.cards.set(key, card)
     this.links.set(child.session.id, { card, depth: 1, presenter, provider: info.provider, label })
+    if (previous !== undefined) this.unlink(previous)
     return { card, update: card.opening() }
   }
 
@@ -381,11 +381,8 @@ export class SubagentTracker {
     const link = this.links.get(info.id)
     if (link === undefined) return undefined
     link.card.finish(link.depth, info.stopReason, info.lastAssistantMessage)
-    if (link.depth > 1) {
-      this.links.delete(info.id)
-      return { card: link.card, update: link.card.progress() }
-    }
-    if (link.card.hasParentResult) {
+    if (link.depth > 1) this.links.delete(info.id)
+    if (link.card.isFinished && link.card.hasParentResult && !this.hasDescendants(link.card)) {
       this.cards.delete(cardKey(link.card.root.session.id, link.card.callId))
       this.unlink(link.card)
       return { card: link.card, update: link.card.settleDeferred() }
@@ -452,7 +449,7 @@ export class SubagentTracker {
     const key = cardKey(root.session.id, callId)
     const card = this.cards.get(key)
     if (card === undefined) return undefined
-    if (isError || card.isFinished) {
+    if (isError || (card.isFinished && !this.hasDescendants(card))) {
       this.cards.delete(key)
       this.unlink(card)
       return card.settle(result)
@@ -475,11 +472,11 @@ export class SubagentTracker {
     return card
   }
 
-  /** List every currently linked child or descendant session id belonging to a root agent. */
+  /** A finished direct child can still have a card waiting for the parent result. */
   activeChildIds(root: Agent): SessionId[] {
     const ids: SessionId[] = []
     for (const [id, link] of this.links) {
-      if (link.card.root === root) ids.push(id)
+      if (link.card.root === root && (link.depth > 1 || !link.card.isFinished)) ids.push(id)
     }
     return ids
   }
@@ -497,6 +494,13 @@ export class SubagentTracker {
       this.cards.delete(key)
       this.unlink(card)
     }
+  }
+
+  private hasDescendants(card: SubagentCard): boolean {
+    for (const link of this.links.values()) {
+      if (link.card === card && link.depth > 1) return true
+    }
+    return false
   }
 
   private unlink(card: SubagentCard): void {

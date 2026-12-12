@@ -1,8 +1,8 @@
-# Upstream Alignment, Public CI, and Zed Validation
+# Upstream Alignment, Public CI, and Client Validation
 
 [中文](upstream-alignment.md) | English
 
-This reference defines the product direction and quality-improvement order for `dsh-acp-interactive` after `1.0.3`. The project does not aim to match the feature count of other community ACP implementations. It prioritizes alignment with the published DeepSeek Harness architecture, an auditable standalone distribution, public continuous verification, and evidence from real Zed usage.
+This reference defines the product direction and quality-improvement order for `dsh-acp-interactive` after `1.0.3`. The project does not aim to match the feature count of other community ACP implementations. It prioritizes alignment with the published DeepSeek Harness architecture, an auditable standalone distribution, public continuous verification, and evidence from real T3 Code usage with Zed compatibility checks.
 
 See the [Upstream-Aligned Product Direction Agent Note](agent-notes/2026-09-08-upstream-aligned-product-direction.md) for the architectural decision. The [design](design.md), [development roadmap](roadmap.en.md), and [Zed compatibility matrix](compatibility.en.md) remain authoritative for individual protocol capabilities.
 
@@ -36,7 +36,7 @@ Composing an internal Harness policy does not automatically make it an ACP capab
 
 Session fork, LSP, unsaved-buffer access, embedded context, compaction UI, and features already present in another community implementation do not enter this roadmap automatically. They are considered only when:
 
-- Zed/ACP has a concrete demand and a stable protocol surface;
+- T3 Code or another supported ACP client has a concrete demand and a stable protocol surface;
 - Harness publishes a reusable domain closure;
 - the editor profile can preserve standalone installation, capability negotiation, and lifecycle isolation;
 - maintenance does not force the ACP transport to take over upstream domain behavior.
@@ -49,18 +49,18 @@ The npm package must install, launch, and complete core ACP flows in a clean dir
 
 ### 6. Separate Model Context from UI Projection
 
-Model-visible content enters the durable Harness session log before request assembly. ACP messages, thoughts, tool cards, diffs, terminals, plans, titles, usage, and catalog updates intended only for Zed UI never enter model context or alter Harness permission and filesystem boundaries.
+Model-visible content enters the durable Harness session log before request assembly. ACP messages, thoughts, tool cards, diffs, terminals, plans, titles, usage, and catalog updates intended only for the client UI never enter model context or alter Harness permission and filesystem boundaries.
 
 ### 7. Grade Evidence and Do Not Present Inference as Observation
 
 Documentation distinguishes:
 
 - schema/type-level protocol compatibility;
-- automated contracts using simulated Zed capabilities;
+- automated contracts using simulated T3 Code or Zed capabilities;
 - ACP tests against the real packaged launcher;
-- manual acceptance in real Zed Stable/Preview UI.
+- manual acceptance in the actual T3 Code or Zed UI.
 
-Only the last level may be labeled “verified in real Zed.” Conclusions derived from Zed source, release notes, or the SDK remain explicitly labeled as contract evidence or compatibility inference.
+Only the last level verifies the actual client and version. Label source analysis, component tests, and SDK contracts separately.
 
 ### 8. Apply Minimal, Auditable Provenance and License Handling
 
@@ -126,6 +126,10 @@ Every matrix leg runs at least `npm ci`, typecheck, repository tests, build, pac
 
 README badges report npm version, CI, and license status only to the extent the referenced workflows actually verify them.
 
+## Real T3 Code Validation
+
+Test the installed local command with a model probe without MCP and a real thread with the T3 MCP bridge. Cover multi-provider switching, reasoning levels, plan review, permissions, compaction, cancellation isolation across two threads, and restore. Record picker behavior with the default and optional themes, client version, OS, Node, package version, and untested items. The [T3 integration study](agent-notes/2026-12-11-t3-code.md) (Chinese) records source and component checks.
+
 ## Real Zed Validation
 
 ### Automated Contract Layer
@@ -190,23 +194,23 @@ Acceptance: contributors and Registry maintainers can inspect complete supported
 
 Acceptance: supported-upstream and latest-upstream status cannot be confused, and every baseline upgrade enters a release through explicit review.
 
-### Q3: Real Zed Validation
+### Q3: Real Client Validation
 
-- maintain a versioned Zed capabilities fixture;
+- maintain versioned T3 Code and Zed capabilities fixtures;
 - add contract tests;
-- run the Stable/Preview manual smoke checklist;
+- run the T3 Code acceptance checklist and the applicable Zed Stable/Preview regression checks;
 - retain redacted reports, screenshots, or a short video.
 
-Acceptance: the Registry PR and README can link to reproducible real-Zed evidence rather than release-note inference alone.
+Acceptance: the Registry PR and README can link to reproducible evidence for the actual client versions.
 
 ### Q4: Release and Registry Evidence
 
 - create formal GitHub Releases;
 - establish an auditable publishing path without a long-lived npm token;
-- link public CI, the upstream baseline, and Zed reports from the Registry PR;
+- link public CI, the upstream baseline, and client reports from the Registry PR;
 - describe the project as composition-first and upstream-aligned rather than feature-maximal.
 
-Acceptance: a Registry reviewer can verify package provenance, tests, upstream relationship, authentication, and real Zed behavior through public links.
+Acceptance: a Registry reviewer can verify package provenance, tests, upstream relationship, authentication, and real client behavior through public links.
 
 ## Current Non-Goals
 

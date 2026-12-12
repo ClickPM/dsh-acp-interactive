@@ -14,11 +14,19 @@ import type {
   ToolCallView,
   ToolResultView,
 } from '@deepseek-ai/dsh-tools'
+import type { McpToolIdentity } from './mcp.js'
+
+/** Maximum retained text characters per projected ACP tool card payload. */
+export const MAX_TOOL_CARD_TEXT_CHARS = 32_768
+/** Prefix prepended when UI-only projection trims the earlier portion of a long log. */
+export const TOOL_CARD_TRUNCATION_MARKER = '[Earlier output truncated]\n\n'
 
 /** Per-session terminal capability and workspace used by the projection. */
 export interface TerminalRendering {
   /** Whether the editor advertised the Zed terminal-card extension. */
   enabled: boolean
+  /** Limit text previews on T3 without clipping other editors' output. */
+  maxTextChars?: number
   /** Absolute session workspace when one was recorded. */
   cwd: string | undefined
 }
@@ -37,6 +45,7 @@ interface PendingCall {
   name: string
   args: unknown
   card: ToolCallView['card']
+  mcpIdentity: McpToolIdentity | undefined
 }
 
 /**
@@ -63,7 +72,12 @@ export class ToolPresenter {
    * @param argumentsJson - raw model-produced arguments.
    * @returns the tool-owned view or a generic fallback.
    */
-  call(callId: string, name: string, argumentsJson: string): ToolCallView {
+  call(
+    callId: string,
+    name: string,
+    argumentsJson: string,
+    mcpIdentity?: McpToolIdentity,
+  ): ToolCallView {
     const args = parseArguments(argumentsJson)
     let view: ToolCallView | undefined
     try {
@@ -72,8 +86,17 @@ export class ToolPresenter {
       this.onError(`acp-interactive: tool "${name}" presentCall failed: ${String(error)}`)
     }
     const resolved = view ?? { card: 'generic', title: name, kind: 'other', rawInput: args }
-    this.pending.set(callId, { name, args, card: resolved.card })
+    this.pending.set(callId, { name, args, card: resolved.card, mcpIdentity })
     return resolved
+  }
+
+  /**
+   * Read the verified MCP identity recorded when this pending call started.
+   * @param callId - durable call identity.
+   * @returns verified MCP identity, or undefined for non-MCP or replayed calls.
+   */
+  identityOf(callId: string): McpToolIdentity | undefined {
+    return this.pending.get(callId)?.mcpIdentity
   }
 
   /**
@@ -119,9 +142,11 @@ export function projectToolCall(
   callId: string,
   view: ToolCallView,
   terminal: TerminalRendering,
+  mcpIdentity?: McpToolIdentity,
 ): ToolCallSessionUpdate {
   switch (view.card) {
-    case 'generic':
+    case 'generic': {
+      const meta = mergeCardMeta(undefined, mcpIdentity)
       return {
         sessionUpdate: 'tool_call',
         toolCallId: callId,
@@ -130,10 +155,13 @@ export function projectToolCall(
         status: 'in_progress',
         ...view.rawInput === undefined ? {} : { rawInput: view.rawInput },
         ...view.locations === undefined ? {} : { locations: view.locations },
-        ...view.content === undefined ? {} : { content: projectContent(view.content) },
+        ...view.content === undefined ? {} : { content: projectContent(view.content, terminal.maxTextChars) },
+        ...meta === undefined ? {} : { _meta: meta },
       }
+    }
     case 'diff': {
       const path = view.locations?.[0]?.path ?? view.diffs[0]?.path
+      const meta = mergeCardMeta(undefined, mcpIdentity)
       return {
         sessionUpdate: 'tool_call',
         toolCallId: callId,
@@ -142,6 +170,7 @@ export function projectToolCall(
         status: 'in_progress',
         ...view.locations === undefined ? {} : { locations: view.locations },
         ...view.diffs.length === 0 ? {} : { content: projectDiffs(view.diffs) },
+        ...meta === undefined ? {} : { _meta: meta },
       }
     }
     case 'terminal': {
@@ -151,6 +180,10 @@ export function projectToolCall(
       const content: AcpToolCallContent[] = terminal.enabled
         ? [...description, { type: 'terminal', terminalId: callId }]
         : description
+      const terminalMeta = terminal.enabled
+        ? { terminal_info: { terminal_id: callId, cwd: terminalCwd(view.cwd, terminal.cwd) } }
+        : undefined
+      const meta = mergeCardMeta(terminalMeta, mcpIdentity)
       return {
         sessionUpdate: 'tool_call',
         toolCallId: callId,
@@ -159,9 +192,7 @@ export function projectToolCall(
         status: 'in_progress',
         rawInput: view.title,
         ...content.length === 0 ? {} : { content },
-        ...terminal.enabled
-          ? { _meta: { terminal_info: { terminal_id: callId, cwd: terminalCwd(view.cwd, terminal.cwd) } } }
-          : {},
+        ...meta === undefined ? {} : { _meta: meta },
       }
     }
     default:
@@ -175,6 +206,7 @@ export function projectToolCall(
  * @param view - tool-owned completed view.
  * @param isError - whether execution failed.
  * @param terminal - session terminal capability and cwd.
+ * @param mcpIdentity - verified MCP server/tool identity when applicable.
  * @returns one `tool_call_update` session update.
  */
 export function projectToolResult(
@@ -182,33 +214,36 @@ export function projectToolResult(
   view: ToolResultView,
   isError: boolean,
   terminal: TerminalRendering,
+  mcpIdentity?: McpToolIdentity,
 ): ToolCallSessionUpdate {
   const status = isError ? 'failed' as const : 'completed' as const
   switch (view.card) {
     case 'terminal':
-      return projectTerminalResult(callId, view, status, terminal.enabled)
+      return projectTerminalResult(callId, view, status, terminal, mcpIdentity)
     case 'diff': {
       const title = view.title === undefined
         ? undefined
         : displayTitle(view.title, view.diffs[0]?.path, terminal.cwd)
+      const meta = mergeCardMeta(undefined, mcpIdentity)
       return {
         sessionUpdate: 'tool_call_update',
         toolCallId: callId,
         status,
         ...title === undefined ? {} : { title },
         ...view.diffs.length === 0 ? {} : { content: projectDiffs(view.diffs) },
+        ...meta === undefined ? {} : { _meta: meta },
       }
     }
     case 'generic':
-      return genericResult(callId, status, view.title, view.content)
+      return genericResult(callId, status, view.title, view.content, mcpIdentity, terminal.maxTextChars)
     case 'read':
       return {
-        ...genericResult(callId, status, view.title, view.content),
+        ...genericResult(callId, status, view.title, view.content, mcpIdentity, terminal.maxTextChars),
         locations: [{ path: view.path, line: view.offset }],
       }
     case 'search':
     case 'web':
-      return genericResult(callId, status, view.title, undefined)
+      return genericResult(callId, status, view.title, undefined, mcpIdentity)
     default:
       return assertNever(view, 'ToolResultView.card')
   }
@@ -219,13 +254,17 @@ function genericResult(
   status: 'completed' | 'failed',
   title: string | undefined,
   content: ContentBlock[] | undefined,
+  mcpIdentity: McpToolIdentity | undefined,
+  maxTextChars?: number,
 ): ToolCallSessionUpdate {
+  const meta = mergeCardMeta(undefined, mcpIdentity)
   return {
     sessionUpdate: 'tool_call_update',
     toolCallId: callId,
     status,
     ...title === undefined ? {} : { title },
-    ...content === undefined ? {} : { content: projectContent(content) },
+    ...content === undefined ? {} : { content: projectContent(content, maxTextChars) },
+    ...meta === undefined ? {} : { _meta: meta },
   }
 }
 
@@ -233,29 +272,35 @@ function projectTerminalResult(
   callId: string,
   view: TerminalResultView,
   status: 'completed' | 'failed',
-  enabled: boolean,
+  terminal: TerminalRendering,
+  mcpIdentity: McpToolIdentity | undefined,
 ): ToolCallSessionUpdate {
   const output = view.output ?? ''
-  if (!enabled) {
+  if (!terminal.enabled) {
+    const body = boundToolCardText(output.replace(/\n+$/, ''), terminal.maxTextChars)
+    const meta = mergeCardMeta(undefined, mcpIdentity)
     return {
       sessionUpdate: 'tool_call_update',
       toolCallId: callId,
       status,
       content: [{
         type: 'content',
-        content: { type: 'text', text: `\`\`\`console\n${output.replace(/\n+$/, '')}\n\`\`\`` },
+        content: { type: 'text', text: `\`\`\`console\n${body}\n\`\`\`` },
       }],
       ...view.title === undefined ? {} : { title: view.title },
+      ...meta === undefined ? {} : { _meta: meta },
     }
   }
+  const data = boundToolCardText(output, terminal.maxTextChars)
   return {
     sessionUpdate: 'tool_call_update',
     toolCallId: callId,
     status,
     ...view.title === undefined ? {} : { title: view.title },
     _meta: {
-      terminal_output: { terminal_id: callId, data: output },
+      terminal_output: { terminal_id: callId, data },
       ...terminalExit(callId, view),
+      ...mcpIdentity === undefined ? {} : { serverId: mcpIdentity.serverId, toolName: mcpIdentity.toolName },
     },
   }
 }
@@ -270,11 +315,49 @@ function projectDiffs(diffs: readonly { path: string; oldText: string | null; ne
   return diffs.map(diff => ({ type: 'diff', ...diff }))
 }
 
-/** Project text content blocks onto generic ACP tool-card content items. */
-export function projectContent(blocks: readonly ContentBlock[]): AcpToolCallContent[] {
-  return blocks.flatMap((block): AcpToolCallContent[] => block.type === 'text'
-    ? [{ type: 'content', content: { type: 'text', text: block.text } }]
-    : [])
+/**
+ * Bound one UI-only tool card text payload to its trailing window without
+ * splitting a UTF-16 surrogate pair. Durable session logs stay untouched.
+ */
+export function boundToolCardText(text: string, maxChars = Infinity): string {
+  if (text.length <= maxChars) return text
+  const tail = text.slice(Math.max(0, text.length - maxChars)).replace(/^[\uDC00-\uDFFF]/u, '')
+  return `${TOOL_CARD_TRUNCATION_MARKER}${tail}`
+}
+
+/** Project text content blocks onto bounded generic ACP tool-card content items. */
+export function projectContent(
+  blocks: readonly ContentBlock[],
+  maxChars = Infinity,
+): AcpToolCallContent[] {
+  const texts = blocks.flatMap(block => block.type === 'text' ? [block.text] : [])
+  const total = texts.reduce((sum, text) => sum + text.length, 0)
+  if (total <= maxChars) {
+    return texts.map(text => ({ type: 'content', content: { type: 'text', text } }))
+  }
+  const retained: string[] = []
+  let remaining = maxChars
+  for (let index = texts.length - 1; index >= 0 && remaining > 0; index -= 1) {
+    const text = texts[index] as string
+    if (text.length <= remaining) {
+      retained.push(text)
+      remaining -= text.length
+    } else {
+      retained.push(text.slice(-remaining).replace(/^[\uDC00-\uDFFF]/u, ''))
+      remaining = 0
+    }
+  }
+  retained.reverse()
+  retained[0] = `${TOOL_CARD_TRUNCATION_MARKER}${retained[0] ?? ''}`
+  return retained.map(text => ({ type: 'content', content: { type: 'text', text } }))
+}
+
+function mergeCardMeta(
+  base: Record<string, unknown> | undefined,
+  mcpIdentity: McpToolIdentity | undefined,
+): Record<string, unknown> | undefined {
+  if (mcpIdentity === undefined) return base
+  return { ...base, serverId: mcpIdentity.serverId, toolName: mcpIdentity.toolName }
 }
 
 function parseArguments(value: string): unknown {

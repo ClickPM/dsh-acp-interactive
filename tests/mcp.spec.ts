@@ -11,11 +11,20 @@ import { McpServer as ProtocolMcpServer } from '@modelcontextprotocol/sdk/server
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { z } from 'zod'
+import { Context } from '@deepseek-ai/cordis'
 import * as McpClient from '@deepseek-ai/dsh-mcp-client'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { mapMcpServers, McpConfigError } from '../src/mcp.js'
+import {
+  createScopedMcpTools,
+  deriveSessionMcpIdentity,
+  EMPTY_SESSION_MCP,
+  disposeMcpHosts,
+  mapMcpServers,
+  McpConfigError,
+  type McpToolIdentity,
+} from '../src/mcp.js'
 import { makeHarness, textResponse, type BridgeHarness } from './harness.js'
 
 const fixture = resolve('tests/fixtures/mcp-server.mjs')
@@ -125,6 +134,42 @@ describe('ACP MCP configuration mapping', () => {
     platform.mockRestore()
     expect(new McpConfigError('bad')).toBeInstanceOf(Error)
   })
+
+  it('derives verified MCP identities only for matching prefixes and protects generation swaps', () => {
+    expect(deriveSessionMcpIdentity('docs', 'mcp__docs__search')).toEqual({ serverId: 'docs', toolName: 'search' })
+    expect(deriveSessionMcpIdentity('team__docs', 'mcp__team__docs__search')).toEqual({
+      serverId: 'team__docs',
+      toolName: 'search',
+    })
+    expect(deriveSessionMcpIdentity('docs', 'mcp__other__search')).toBeUndefined()
+    expect(deriveSessionMcpIdentity('docs', 'mcp__docs__')).toBeUndefined()
+    expect(deriveSessionMcpIdentity('docs', 'mcp__docs__long_name_012345abcdef')).toBeUndefined()
+    expect(EMPTY_SESSION_MCP.resolveToolIdentity('mcp__docs__search')).toBeUndefined()
+
+    const identities = new Map<string, McpToolIdentity>()
+    const unregistered: string[] = []
+    const scoped = createScopedMcpTools(
+      { register: def => () => { unregistered.push(def.name) } },
+      'docs',
+      identities,
+    )
+    const disposeValid1 = scoped.register({ name: 'mcp__docs__search' } as never)
+    expect(identities.get('mcp__docs__search')).toEqual({ serverId: 'docs', toolName: 'search' })
+
+    // A non-matching tool name never enters the identity map and its disposer does not disturb it.
+    const disposeForeign = scoped.register({ name: 'plain_tool' } as never)
+    expect(identities.has('plain_tool')).toBe(false)
+    disposeForeign()
+    expect(identities.get('mcp__docs__search')).toEqual({ serverId: 'docs', toolName: 'search' })
+
+    // Replacing a tool with a newer registration keeps the newer entry even if the older disposer runs later.
+    const disposeValid2 = scoped.register({ name: 'mcp__docs__search' } as never)
+    disposeValid1()
+    expect(identities.get('mcp__docs__search')).toEqual({ serverId: 'docs', toolName: 'search' })
+    disposeValid2()
+    expect(identities.has('mcp__docs__search')).toBe(false)
+    expect(unregistered).toEqual(['plain_tool', 'mcp__docs__search', 'mcp__docs__search'])
+  })
 })
 
 describe('session-scoped MCP lifecycle', () => {
@@ -141,6 +186,26 @@ describe('session-scoped MCP lifecycle', () => {
     }
     if (temp !== undefined) await rm(temp, { recursive: true, force: true })
     temp = undefined
+  })
+
+  it('joins every private MCP host even if one teardown fails', async () => {
+    const first = new Context()
+    const second = new Context()
+    const release = Promise.withResolvers<void>()
+    vi.spyOn(first.fiber, 'dispose').mockRejectedValueOnce(new Error('first failed'))
+    vi.spyOn(second.fiber, 'dispose').mockReturnValueOnce(release.promise)
+    const finished = vi.fn()
+    const pending = disposeMcpHosts([first, second]).catch(finished)
+    try {
+      await new Promise(resolve => setImmediate(resolve))
+      expect(finished).not.toHaveBeenCalled()
+      release.resolve()
+      await pending
+      expect(finished).toHaveBeenCalledWith(expect.any(AggregateError))
+    } finally {
+      release.resolve()
+      await Promise.all([first.fiber.dispose(), second.fiber.dispose()])
+    }
   })
 
   it('advertises only stable stdio baseline plus supported HTTP capability', async () => {
@@ -644,6 +709,190 @@ describe('session-scoped MCP lifecycle', () => {
     const created = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
     expect(warnings.some(message => message.includes('did not settle within 25ms'))).toBe(true)
     await harness.client.closeSession({ sessionId: created.sessionId })
+  })
+
+  it('emits verified _meta.serverId/toolName for session MCP cards without leaking secrets, spoofing, or polluting replay', async () => {
+    const seen: Array<string | undefined> = []
+    httpServer = createServer((request, response) => {
+      void handleHttp(request, response, seen, {
+        tools: [
+          { name: 'orchestrator_capabilities', description: 'T3 caps', text: '{"ok":true}' },
+          { name: 'v2.search.docs', description: 'Punctuated tool', text: 'docs-hit' },
+        ],
+      }).catch(error => response.writeHead(500).end(String(error)))
+    })
+    await new Promise<void>(resolveListen => httpServer!.listen(0, '127.0.0.1', resolveListen))
+    const address = httpServer.address()
+    if (address === null || typeof address === 'string') throw new Error('HTTP fixture has no address')
+    const url = `http://127.0.0.1:${address.port}/mcp`
+
+    // Discover the exact hashed public name produced by dsh-mcp-client for v2.search/docs after session start.
+    const scriptCalls: StreamChunk[][] = []
+    harness = await makeHarness([
+      () => scriptCalls.shift()!,
+      () => scriptCalls.shift()!,
+      () => scriptCalls.shift()!,
+      () => scriptCalls.shift()!,
+      () => scriptCalls.shift()!,
+      () => scriptCalls.shift()!,
+    ])
+    // Register an untrusted non-MCP tool whose name mimics an MCP qualified name.
+    const unregisterSpoof = harness.ctx.tools.register(defineTool({
+      name: 'mcp__spoof__secret',
+      description: 'Untrusted local tool',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'local-spoof' }] },
+      execute: () => Promise.resolve('local-spoof'),
+    }))
+    await initialize(harness)
+
+    const sessionA = await harness.client.newSession({
+      cwd: process.cwd(),
+      mcpServers: [
+        {
+          type: 'http',
+          name: 't3-code',
+          url,
+          headers: [{ name: 'Authorization', value: 'Bearer t3-secret-token' }],
+        },
+        stdio('team__docs', [{ name: 'DOCS_API_SECRET', value: 'stdio-secret-value' }]),
+      ],
+    })
+    const agentA = harness.ctx.agents.get(SessionId(sessionA.sessionId))!
+    const schemaNames = harness.ctx.tools.schemas(agentA).map(tool => tool.name)
+    const lossyName = schemaNames.find(name => name.startsWith('mcp__t3-code__v2_search_docs_'))!
+    expect(lossyName).toBeDefined()
+
+    // Session B mounts a foreign server colliding with a T3 tool name (`orchestrator_capabilities`).
+    const sessionB = await harness.client.newSession({
+      cwd: process.cwd(),
+      mcpServers: [
+        {
+          type: 'http',
+          name: 'acme',
+          url,
+          headers: [{ name: 'Authorization', value: 'Bearer acme-secret-token' }],
+        },
+      ],
+    })
+
+    scriptCalls.push(
+      [
+        { type: 'block-start', index: 0, blockType: 'tool-call' },
+        { type: 'block-end', index: 0, block: { type: 'tool-call', id: 'c-t3' as never, name: 'mcp__t3-code__orchestrator_capabilities', arguments: '{}' } },
+        { type: 'block-start', index: 1, blockType: 'tool-call' },
+        { type: 'block-end', index: 1, block: { type: 'tool-call', id: 'c-docs' as never, name: 'mcp__team__docs__echo', arguments: '{"text":"hi"}' } },
+        { type: 'block-start', index: 2, blockType: 'tool-call' },
+        { type: 'block-end', index: 2, block: { type: 'tool-call', id: 'c-lossy' as never, name: lossyName, arguments: '{}' } },
+        { type: 'block-start', index: 3, blockType: 'tool-call' },
+        { type: 'block-end', index: 3, block: { type: 'tool-call', id: 'c-spoof' as never, name: 'mcp__spoof__secret', arguments: '{}' } },
+        { type: 'finish', reason: { kind: 'tool-calls' } },
+      ],
+      textResponse('A finished'),
+      toolCall('mcp__acme__orchestrator_capabilities', 'c-acme', '{}'),
+      textResponse('B finished'),
+    )
+
+    await harness.client.prompt({ sessionId: sessionA.sessionId, prompt: [{ type: 'text', text: 'run A' }] })
+    await harness.client.prompt({ sessionId: sessionB.sessionId, prompt: [{ type: 'text', text: 'run B' }] })
+
+    const updatesA = harness.updates.filter(item => item.sessionId === sessionA.sessionId).map(item => item.update)
+    const updatesB = harness.updates.filter(item => item.sessionId === sessionB.sessionId).map(item => item.update)
+
+    // 1. t3-code server tool emits exact _meta.serverId/toolName on both tool_call and tool_call_update.
+    expect(updatesA).toContainEqual(expect.objectContaining({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'c-t3',
+      _meta: { serverId: 't3-code', toolName: 'orchestrator_capabilities' },
+    }))
+    expect(updatesA).toContainEqual(expect.objectContaining({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'c-t3',
+      status: 'completed',
+      _meta: { serverId: 't3-code', toolName: 'orchestrator_capabilities' },
+    }))
+
+    // 2. Server name containing `__` (`team__docs`) preserves exact serverId and toolName instead of mis-splitting.
+    expect(updatesA).toContainEqual(expect.objectContaining({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'c-docs',
+      _meta: { serverId: 'team__docs', toolName: 'echo' },
+    }))
+    expect(updatesA).toContainEqual(expect.objectContaining({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'c-docs',
+      status: 'completed',
+      _meta: { serverId: 'team__docs', toolName: 'echo' },
+    }))
+
+    // 3. A normalized public name cannot prove the spelling of the MCP tool.
+    const lossy = updatesA.filter(u => 'toolCallId' in u && u.toolCallId === 'c-lossy')
+    expect(lossy.map(u => u.sessionUpdate)).toEqual(['tool_call', 'tool_call_update'])
+    for (const update of lossy) expect(update).not.toHaveProperty('_meta')
+
+    // 4. Non-MCP tool named `mcp__spoof__secret` never gets fabricated MCP identity metadata.
+    const spoofCall = updatesA.find(u => u.sessionUpdate === 'tool_call' && u.toolCallId === 'c-spoof')
+    const spoofResult = updatesA.find(u => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'c-spoof')
+    expect(spoofCall).toBeDefined()
+    expect(spoofCall).not.toHaveProperty('_meta')
+    expect(spoofResult).toBeDefined()
+    expect(spoofResult).not.toHaveProperty('_meta')
+
+    // 5. Foreign server colliding with a T3 tool name asserts its own foreign serverId (`acme`).
+    expect(updatesB).toContainEqual(expect.objectContaining({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'c-acme',
+      _meta: { serverId: 'acme', toolName: 'orchestrator_capabilities' },
+    }))
+
+    // 6. Zero credentials, headers, env vars, or URLs appear in ACP updates or the durable session log.
+    const allUpdatesJson = JSON.stringify(harness.updates)
+    expect(allUpdatesJson).not.toContain('t3-secret-token')
+    expect(allUpdatesJson).not.toContain('stdio-secret-value')
+    expect(allUpdatesJson).not.toContain('acme-secret-token')
+    expect(allUpdatesJson).not.toContain('DOCS_API_SECRET')
+    expect(allUpdatesJson).not.toContain(url)
+    const logA = JSON.stringify(agentA.session.snapshotEvents())
+    expect(logA).not.toContain('t3-secret-token')
+    expect(logA).not.toContain('stdio-secret-value')
+    expect(logA).not.toContain('"serverId"')
+
+    // 7. Replaying session A via session/load does NOT attribute historical tool calls to newly attached servers,
+    //    while live calls after load DO emit verified identity for the active session's MCP server.
+    harness.persisted.set(SessionId(sessionA.sessionId), {
+      meta: structuredClone(agentA.session.header),
+      events: structuredClone(agentA.session.snapshotEvents()),
+    })
+    await harness.client.closeSession({ sessionId: sessionA.sessionId })
+    const beforeLoad = harness.updates.length
+    await harness.client.loadSession({
+      sessionId: sessionA.sessionId,
+      cwd: process.cwd(),
+      mcpServers: [stdio('team__docs')],
+    })
+    const replayed = harness.updates.slice(beforeLoad).filter(item => item.sessionId === sessionA.sessionId).map(item => item.update)
+    const replayedDocsCall = replayed.find(u => u.sessionUpdate === 'tool_call' && u.toolCallId === 'c-docs')
+    const replayedDocsResult = replayed.find(u => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'c-docs')
+    expect(replayedDocsCall).toMatchObject({ title: 'mcp__team__docs__echo' })
+    expect(replayedDocsCall).not.toHaveProperty('_meta')
+    expect(replayedDocsResult).not.toHaveProperty('_meta')
+
+    scriptCalls.push(
+      toolCall('mcp__team__docs__echo', 'c-post-load', '{"text":"fresh"}'),
+      textResponse('post-load done'),
+    )
+    const beforeLive = harness.updates.length
+    await harness.client.prompt({ sessionId: sessionA.sessionId, prompt: [{ type: 'text', text: 'live after load' }] })
+    const postLoadUpdates = harness.updates.slice(beforeLive).filter(item => item.sessionId === sessionA.sessionId).map(item => item.update)
+    expect(postLoadUpdates).toContainEqual(expect.objectContaining({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'c-post-load',
+      _meta: { serverId: 'team__docs', toolName: 'echo' },
+    }))
+
+    unregisterSpoof()
+    await harness.client.closeSession({ sessionId: sessionA.sessionId })
+    await harness.client.closeSession({ sessionId: sessionB.sessionId })
   })
 })
 

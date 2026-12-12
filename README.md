@@ -1,154 +1,104 @@
-# dsh-acp-interactive
+# DeepSeek Harness for T3 Code
+
+**English** | [简体中文](README.zh.md) · [Install](#install-or-upgrade) · [Download the theme](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/dsh-clawd.json) · [What's new in 2.0.0](CHANGELOG.md#200)
 
 [![npm](https://img.shields.io/npm/v/deepseekharness-acp-interactive)](https://www.npmjs.com/package/deepseekharness-acp-interactive)
 [![CI](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml/badge.svg)](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml)
-[![Registry auth check](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/registry-auth.yml/badge.svg)](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/registry-auth.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-English | [中文](README.zh.md)
+Choose a DeepSeek model and reasoning level, review a plan, invoke project skills, and follow tool calls and subtasks in **T3 Code**. The `dsh-acp-interactive` launcher connects DeepSeek Harness to T3's built-in `acpRegistry` driver. T3 provides the interface. Harness runs tools, handles approvals, and saves sessions on the machine running the agent.
 
-Editor-facing Agent Client Protocol server over JSON-RPC stdio. It creates dsh agents on demand and projects their live session events into ACP message, thought, tool, permission, plan, title, usage, and command updates. Zed is the primary compatibility target, and the launcher also supports local ACP registration in T3 Code (`driver: "acpRegistry"`).
+**2.0.0** makes T3 Code the primary client and includes **DSH Clawd**, an optional theme with particle effects. The launcher comes with the Harness plugins and Cordis configuration it needs. No Harness source checkout is required. This independent community project is unaffiliated with DeepSeek or T3 Code.
 
-The package ships both the UI transport plugin and the `dsh-acp-interactive` executable. The transport contains no domain logic; the executable loads the complete Cordis composition bundled in `config/cordis.yml` — DeepSeek and user providers, the agent spine, `dsh-working-directory`, `dsh-tool-executor-native`, model-generated session titles, file and filesystem-search tools, in-process subagents, shell, permissions, persistence, human commands, and the ACP transport — so ordinary users do not need a DeepSeek Harness source checkout. This UI bridge is separate from the upstream automation-only ACP transport.
+## Install or upgrade
 
-`dsh-acp-interactive` is an independent, community-maintained project. It is not affiliated with or endorsed by DeepSeek or Zed Industries; it composes the published `@deepseek-ai/dsh-*` packages behind a reviewed editor profile and does not claim to be the official DeepSeek ACP agent.
-
-## Quick start
+Use Node.js 22.x from `22.19.0` onward, or Node.js `24` or later. Install on the machine that runs the agent. For a remote workspace, run these commands on the remote machine.
 
 ```sh
-npm install --global deepseekharness-acp-interactive
+npm install --global deepseekharness-acp-interactive@2.0.0
 dsh-acp-interactive --setup
 ```
 
-`--setup` stores `DEEPSEEK_API_KEY` through the Harness credential store without echoing it. Then register the installed command in Zed's `settings.json` (open via `Ctrl+Shift+P` / `Cmd+Shift+P` and type `zed: open settings`); on Windows use the absolute path printed by `where.exe dsh-acp-interactive` (using forward slashes `/` or double backslashes `\\`), on macOS / Linux use `which dsh-acp-interactive`:
+On first use, enter your DeepSeek API key at the prompt. The input stays hidden and the Harness credential service stores the key. Skip `--setup` if the agent process can already read `DEEPSEEK_API_KEY`.
 
-```json
-{
-  "agent_servers": {
-    "dsh-acp-interactive": {
-      "type": "custom",
-      "command": "C:/Users/you/AppData/Roaming/npm/dsh-acp-interactive.cmd",
-      "args": []
-    }
-  }
-}
-```
+Upgrading from 1.x keeps the same executable, credentials, and session directory. Restart the agent process in T3 to pick up the new version.
 
-After saving, open Zed's Agent panel (`Ctrl+?` / `Cmd+?`) and select `dsh-acp-interactive` from the dropdown list at the top. For **T3 Code** local ACP registration alongside Zed, configure the installed `dsh-acp-interactive` launcher with `driver: "acpRegistry"`: the server negotiates hybrid v2/v1 `initialize` handshakes, preserves explicit environment variables across space-containing stdio MCP bridge paths, and runs `t3-code-provider-test` / `t3-code-provider-probe` probes without writing session files to disk. JSONL sessions live under `acp-sessions` in the dsh home (see [Configuration](#configuration)), partitioned by each session's cwd and independent of the directory the server was started from; set `DSH_ACP_SESSIONS_ROOT` to keep them elsewhere. Every server process owns a separate in-memory SQLite session-query index, so several editor processes can share the JSONL source of truth without contending for the derived index.
+## Use with T3 Code
 
-Skipping `--setup` is fine: a thread opened without a stored key shows a `Configure DeepSeek API key` action that runs the same flow (see [Authentication](#authentication)); clients without terminal authentication receive its instructions as an agent-type method instead.
+These menu names follow T3 Code `0.1.15`.
 
-The published tarball already contains the built `lib/`; no build step runs at install time. Every published version corresponds to a `vX.Y.Z` tag and a [GitHub Release](https://github.com/ClickPM/dsh-acp-interactive/releases) whose assets include the tarball and its SHA-256 checksum, so an installation can be audited against the tagged source. Supported Zed versions and verification status are in the [Zed compatibility matrix](docs/compatibility.en.md); this release tracks DeepSeek Harness `0.2.2-rc.5` and uses the stable ACP v1 schema from SDK `1.4.0` as its baseline (accepting `protocolVersion >= 1` and replying with `1`).
+1. Open **Settings → Providers → Add provider → Show more → Use local command**.
+2. Run the commands below in a terminal on the agent machine. Paste the resulting absolute paths into T3.
+3. Set **Instance ID** to `dsh-acp-interactive` so the theme can recognize this instance. Save it, start a thread, and choose the instance and model in the picker.
 
-## In Zed
+| Platform | Find the executable | Find the argument |
+| --- | --- | --- |
+| macOS / Linux | `command -v dsh-acp-interactive` | Leave empty |
+| Windows PowerShell | `(Get-Command node.exe).Source` | `Join-Path (npm root -g) 'deepseekharness-acp-interactive/lib/bin.js'` |
 
-![Zed agent panel running DeepSeek Harness Interactive next to the editor, with the model, reasoning-effort, and permission selectors in the composer](assets/zed-overview.png)
+On Windows, launch `node.exe` directly and pass the full path to `lib/bin.js` as **one argument**, even if it contains spaces. T3's local command field rejects `.cmd` and `.bat` launchers. Keep `--setup` out of the launch arguments. It runs the credential setup prompt.
 
-The `/` palette lists the human commands discovered from the composed Harness plugins; the permission and reasoning-effort selectors are ACP session configuration options backed by Harness permission presets and the selected model's advertised efforts.
+## Work through a task in one thread
 
-![Slash command palette showing compact, feedback, goal, permission, and plan](assets/zed-commands.png)
+Try switching to Plan mode and asking, “Find the slowest test suite in this repository and propose a way to speed it up.” You can type revisions directly into the review card. Harness leaves plan mode on explicit approval. The existing permission policy still governs file writes and command execution.
 
-![Permission preset selector (read-only, workspace-write, danger-full-access) and reasoning-effort selector (Default, Off, Low, High, Max)](assets/zed-controls.png)
+| Task | What happens in T3 |
+| --- | --- |
+| Change models or reasoning levels | Duplicate names include the provider or model ID. `Default` uses the provider default. `Off` appears only on models that support it. Your choice takes effect on the next model request. |
+| Answer a question | A single-choice card includes a custom answer field. Multiple-choice questions keep a separate field for extra text. |
+| Invoke a skill | Pick `$name` from **Skills**. Harness checks the current workspace and session before invocation. A command takes priority over a skill with the same name. |
+| Follow tools and subtasks | Inspect file diffs, terminal results, and the source of session MCP calls. Nested tasks share the parent card and stop when you cancel the parent. |
+| Continue a long task | Use `/compact` to reduce context and refresh the usage gauge. Long log previews show the tail. The session log and model input retain the full tool output. |
 
-### Authentication
+You can also use `/plan`, `/permission`, `/goal`, and `/feedback`. The Harness `Permission` setting controls its sandbox and approval policy independently of T3's own permissions.
 
-Opening a thread without a stored key answers `session/new` with `auth_required`, so Zed shows the `Configure DeepSeek API key` action with the agent's own instructions. Clicking it runs `--setup` in a Zed terminal task; when that terminal exits, Zed retries `session/new` with the stored key.
+## Bundled T3 theme
 
-![Zed's authentication panel: "Authenticate to DeepSeek Harness", a Configure DeepSeek API key button, and the message that DEEPSEEK_API_KEY is not configured](assets/zed-auth.png)
+[Download DSH Clawd](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/dsh-clawd.json) · [Theme source](integrations/t3/dsh-clawd.json) · [SHA-256 checksums](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/SHA256SUMS.txt)
 
-![After clicking: the thread shows "Authenticating to DeepSeek Harness…" while Zed runs the Configure DeepSeek API key terminal task](assets/zed-auth-terminal.png)
+On the device where you use the T3 interface, open **Settings → Themes**, import `dsh-clawd.json`, and select it. The global npm package includes the same file at `deepseekharness-acp-interactive/integrations/t3/dsh-clawd.json` under the directory printed by `npm root -g`.
 
-### Permissions
+- **The whale replaces only this project's generic ACP icon.** The model picker matches the exact instance ID `dsh-acp-interactive`. Existing icons, account badges, the composer icon, and other instances stay unchanged.
+- Light and dark palettes, compact layout, the reasoning slider, and particle effects apply across the theme. The model determines the available levels. Reduced motion disables particle animation.
+- Installing or updating the package leaves your active theme alone. Import the new JSON again to update an older copy.
 
-Tool calls run inside the Harness sandbox. Under the `read-only` preset a write is denied with the sandbox's escalation hint; the retried call arrives in Zed as an ACP permission request with `Allow once` / `Reject`, and the approved write and its read-back render as tool cards.
+## Configuration and data
 
-![A write denied under read-only, then the escalated write awaiting Allow once or Reject](assets/zed-permission.png)
+The default data directory is `~/.dsh`. Set `DSH_HOME` to change it. To give T3 instances separate model catalogs or credentials, assign a different `DSH_HOME` to each agent process.
 
-![The approved write card with its content, the read-back, and the created file](assets/zed-edit-result.png)
+| Path | Purpose |
+| --- | --- |
+| `cordis.patch.yml` | Custom model providers and MCP servers. The launcher falls back to legacy `settings.yaml` when this file is missing or empty. |
+| `.credentials.yaml` | Harness-managed credentials. Match each custom provider's `apiKeyEnv` to the corresponding credential reference. |
+| `acp-sessions/` | JSONL sessions grouped by working directory. Override this location with `DSH_ACP_SESSIONS_ROOT`. |
 
-## What's new in 1.5.1
+T3 discovery probes without MCP servers can switch models and reasoning levels without leaving empty sessions. Session MCP supports stdio and Streamable HTTP. A server supplied by the current session takes precedence over a global server of the same name for that session only.
 
-Version `1.5.1` keeps the DeepSeek Harness `0.2.2-rc.5` baseline and fixes startup readiness races and multi-provider T3 Code compatibility:
+## Troubleshooting
 
-- **User-patched MCP readiness & shadowing**: non-probe `session/new`, `session/load`, `session/resume`, and materialized probes await initial Cordis Loader startup (bounded by `startupReadyTimeoutMs`, default `10000ms`, per-request abortable) so Turn 1 and in-process `spawn`/`fork` subagents deterministically see `- insert:` `@deepseek-ai/dsh-mcp-client` tools from `$DSH_HOME/cordis.patch.yml`; client-supplied session servers with the same `serverName` dynamically mask colliding global tools and instructions, while `bin.ts` arms `stdin`-EOF/signal teardown during `boot()` so hanging remotes cannot stall exit.
-- **Pipelined credentials & per-model reasoning metadata**: `session/new` and `configOptions` wait for `dsh-credentials-local` before reading `llm-pi-ai` catalogs, and `session/new` / `load` / `resume` project per-model reasoning effort metadata (`models.availableModels[]._meta`) alongside authoritative `configOptions`.
-- **0.2.2-rc.5 runtime alignment & T3 Code ACP integration** (from `1.5.0`): composes `@deepseek-ai/dsh-working-directory`, `@deepseek-ai/dsh-tool-executor-native`, per-step `agent.model`, managed in-process subagents (`waitForTreeWork` / `drainDescendants` / `interrupt`), hybrid v2/v1 `initialize`, space-in-path stdio MCP bridges, zero-disk-residue ephemeral probes, and raster-gated image admission.
+- **Missing a model or reasoning level?** T3 Code `0.1.15` lists up to 256 models and filters out encoded route IDs longer than 128 characters. Discovery may probe models individually when the default model has no reasoning levels.
+- **Image rejected?** Choose a model that advertises image support. Custom models need `inputModalities: [text, image]` in their catalog entry.
+- **Showing a skill name as text?** T3 sends skills as plain text. A standalone typed `$name` can also invoke an available skill. Wrap examples in backticks to keep them literal. Harness history replay shows the normalized `/name` form.
 
-See the [User-Patched MCP Startup Readiness Agent Note](docs/agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md), the [Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](docs/agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md), the [In-Process Subagents Agent Note](docs/agent-notes/2026-09-10-in-process-subagents.md), and the [changelog](CHANGELOG.md) for earlier releases.
+## Documentation and development
 
-## Configuration
+[Behavior reference](docs/reference.en.md) · [T3 integration and verification notes (Chinese)](docs/agent-notes/2026-12-11-t3-code.md) · [Roadmap](docs/roadmap.en.md) · [Changelog](CHANGELOG.md)
 
-State lives in the dsh home — `$DSH_HOME`, or the current user's default `.dsh` directory — where `cordis.patch.yml` holds this deployment's user patch layers and `.credentials.yaml` holds credentials. Upstream `0.2.0-rc.1` removed the global `settings.yaml` and `@deepseek-ai/dsh-settings-file`, so a patch layer is an array of loader entries (`id`, optional `name`, `config`) applied over the composition at boot; the launcher reads `$DSH_HOME/cordis.patch.yml` and only falls back to a legacy `settings.yaml`, mapped entry by entry, when it is absent or empty. Pi Agent Desktop and Zed ACP can therefore share provider profiles, model catalogs, and credential references without copying API keys into Zed or `cordis.yml`; a profile's `apiKeyEnv` must match a key under `.credentials.yaml` `refs`, and the two remain separate processes with isolated sessions. The bundled `llm-pi-ai` mount registers every route under a patched `providers` dict. Pi owns its own copy at `$DSH_HOME/profiles/<profile>/cordis.patch.yml`, so editing this file never changes Pi's routes.
+This release uses DeepSeek Harness `0.2.2-rc.5` and ACP SDK `1.4.0`. The same launcher continues to support [Zed and other ACP v1 clients](docs/compatibility.en.md).
 
-At startup, Windows registers the native `pwsh` tool while Linux and macOS register `bash`; the model never receives both tool dialects. Stdout carries JSON-RPC frames only.
+### Verification and ACP Registry
 
-The official `@deepseek-ai/dsh-llm-deepseek-api-key` adapter defaults to `DEFAULT_MODELS` (`deepseek-flash` with `inputModalities: [text, image]`, and `deepseek-v4-pro` text-only) and refreshes from `/models`. Any custom image-capable model must declare its input modalities; without them the bridge treats the entry as text-only and rejects image admission with `-32602` before persisting bytes or queuing the prompt (and `promptCapabilities.image` requires a mounted attachment store supporting raster image MIME types):
-
-```yaml
-- id: deepseek-flash
-  inputModalities: [text, image]
-```
-
-Custom deployments may instead consume only the transport export and mount it in a dedicated ACP stdio composition, where `provider` and `model` select the initial route for new sessions without restricting the model selector:
-
-```yaml
-- id: credentials
-  name: '@deepseek-ai/dsh-credentials-local'
-
-- id: llm-pi-ai
-  name: '@deepseek-ai/dsh-llm-pi-ai'
-
-- id: acp-interactive
-  name: 'dsh-acp-interactive'
-  config:
-    provider: deepseek-official
-    model: deepseek-v4-pro
-```
-
-## What it implements
-
-- `initialize` (including hybrid v2/v1 negotiation), `session/new` (with zero-disk-residue ephemeral probes for `t3-code-provider-test` / `t3-code-provider-probe`), `session/prompt`, `session/cancel`, `session/list`, `session/load`, `session/resume`, and `session/close`.
-- Streaming text and reasoning, tool cards built from each tool's own presentation intents (generic, diff, terminal), subagent delegation cards, plans, model-generated session titles, usage, and permission requests.
-- Session configuration options — the provider/model route (per-step via `agent.model`), reasoning effort, plan mode, and Harness permission presets — all switchable in a running session.
-- Session-scoped MCP: stable ACP v1 stdio (including executable paths with spaces and preserved env) and Streamable HTTP servers in per-session Cordis roots, with deterministic `mcp__<server>__<tool>` names; user-patched `- insert:` `@deepseek-ai/dsh-mcp-client` entries in `$DSH_HOME/cordis.patch.yml` are awaited before Turn 1, inherited by sessions and in-process subagents, and cleanly shadowed when a client supplies the same `serverName`.
-- A command catalog merging the session's `ctx.commands` view with the user-invocable skills discovered for its cwd; the bundled profile composes `/permission`, `/plan`, `/compact`, `/goal`, and `/feedback`.
-- Text, resource-link, and inline image prompts, and structured user questions through ACP form elicitation.
-
-The full behavior — plugin contract, authentication, per-method semantics, configuration projection, tool execution, and the token and KV-cache effect of each surface — is in the [behavior reference](docs/reference.en.md).
-
-## Known limitations
-
-- `session/delete` is not advertised. The persistence Service Definition has no backend-independent deletion method; direct JSONL or SQLite manipulation in this transport would bypass persistence ownership and reconciliation.
-- `session/list` returns one complete page and omits `updatedAt`; a stable metadata cursor and cheap last-activity observation belong in the session-query capability.
-- Audio and embedded-resource prompt blocks fail instead of degrading silently. Tool-result image cards remain text-only even though prompt and message-history images are supported.
-- Session cost is sent only after a Harness backend supplies a reliable cumulative amount and currency; the bridge does not estimate cost from token prices.
-- MCP supports stable-v1 stdio and Streamable HTTP configuration only; legacy SSE and ACP-proxied transports are rejected. Additional directories remains outside this repository and belongs to the independent `dsh-additional-directories` DSH plugin project.
-- Terminal output is delivered at tool completion rather than incrementally.
-- Subagent delegations run as managed activations (`delivery: 'parent'`) settled within the parent prompt's turn tree (`waitForTreeWork` / `drainDescendants` quiescence, parent card held `in_progress` until `subagent/end`, `dsh-user-questions` enforcing `DELEGATED_CALLER`, child sessions excluded by `origin === 'subagent'`). Continuable steering and control tools (`send_message`, `interrupt_agent`, `list_agents` in `dsh-tool-subagent-control`), `dsh-agent-team`, and the out-of-process ACP, Codex, and Claude Code backends are not composed. A restored session replays a delegation as its settled result card without the child transcript, and stable ACP has no child-session capability yet, so the card carries the child session id in `_meta.dsh_subagent` rather than a navigable child thread.
-
-## Verification and ACP Registry
-
-- [CI](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml) runs on every push and pull request on Ubuntu, macOS, and Windows with Node `22.19` and `24`: `npm ci`, typecheck, build and tests, a pack dry run, and `verify:packed`, which installs the packed tarball outside the repository, runs `--setup`, and drives the real launcher through `initialize`, `session/new` with a session-scoped MCP server, and `session/close`.
-- [Registry auth check](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/registry-auth.yml) stages [`registry/agent.json`](registry/agent.json) and [`icon.svg`](icon.svg) into a fresh clone of [agentclientprotocol/registry](https://github.com/agentclientprotocol/registry) and runs that repository's own `build_registry.py --dry-run` and `verify_agents.py --auth-check` against the published npm package: daily, on demand (`gh workflow run registry-auth.yml -f version=<x.y.z>`), and dispatched by the release workflow after it publishes a version.
-- [Release](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/release.yml) runs on `v*.*.*` tags, re-verifies the tagged tree, publishes through npm trusted publishing (ordinary CI holds no publishing token), and attaches the tarball and `SHA256SUMS.txt` to the GitHub Release.
-- Registry submission: [agentclientprotocol/registry#585](https://github.com/agentclientprotocol/registry/pull/585). `npm run check:registry` validates the entry and icon against `package.json` locally.
-
-## Development
+[CI](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml) builds and tests on Linux, macOS, and Windows and installs the packed artifact outside the repository. The [Registry auth check](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/registry-auth.yml) uses ACP Registry scripts to verify the [manifest](registry/agent.json), [icon](icon.svg), and authentication handshake of the published npm package. To run local checks, use the following commands.
 
 ```sh
-npm install
-npm test
+npm ci
 npm run typecheck
-npm run build
+npm test
 npm run check:profile
 npm run check:registry
 npm run verify:packed
 ```
 
-The repository has no runtime dependency on a DeepSeek Harness checkout. For the official compatibility gate, set `DSH_HARNESS_ROOT` to a read-only official checkout or place one at the sibling `../deepseek-harness` path, then run `npm run test:harness`: it extracts the official ACP specs from the pinned git ref recorded in `config/upstream-baseline.json` — not from whatever the checkout has checked out — runs the ones classified as aligned against this repository's `src`, records every other official spec as an explicit divergence with a reason, and fails whenever the pinned ref adds, removes, or renames a spec, so the next upstream release is reviewed rather than silently skipped. `check:profile` reconciles official candidate packages, human commands, required providers, and critical consumers, reporting review-required drift without rewriting the release composition. `verify:packed` installs the tarball outside the repository and starts the real ACP launcher. `npm run test:all` chains repository tests, the compatibility gate, and profile reconciliation.
+For `npm run test:harness`, set `DSH_HARNESS_ROOT` to a read-only checkout of the official repository. The default is `../deepseek-harness`. Compatibility tests use the [pinned baseline](config/upstream-baseline.json).
 
-See the [design document](docs/design.md) for the implemented scope, the [development roadmap](docs/roadmap.en.md) for the recommended sequence and acceptance criteria, and the [behavior reference](docs/reference.en.md) for the ACP surface in detail.
-
-## License
-
-[MIT](LICENSE)
+[MIT license](LICENSE)

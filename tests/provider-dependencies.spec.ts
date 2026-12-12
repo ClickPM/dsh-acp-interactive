@@ -38,6 +38,15 @@ afterEach(async () => {
 })
 
 describe('user model provider dependencies', () => {
+  it('uses the packaged catalog when user settings are absent or malformed', async () => {
+    home = await mkdtemp(join(tmpdir(), 'dsh-acp-model-home-'))
+    expect(loadUserPatches('test', home)).toBeUndefined()
+    for (const contents of ['null', '[]', 'not a mapping', 'invalid: [']) {
+      await writeFile(join(home, 'settings.yaml'), contents)
+      expect(loadUserPatches('test', home)).toBeUndefined()
+    }
+  })
+
   it('registers a custom provider from settings.yaml under the selected dsh home', async () => {
     home = await mkdtemp(join(tmpdir(), 'dsh-acp-model-home-'))
     await writeFile(join(home, 'settings.yaml'), [

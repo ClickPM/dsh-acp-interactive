@@ -18,12 +18,16 @@ function noAnswerer(): Promise<never> {
 function answerer(options: {
   owns?: string
   enabled?: boolean
+  collapsibleSingleChoiceOther?: boolean
   create: (wire: CreateElicitationRequest) => Promise<CreateElicitationResponse>
 }) {
   const answer = acpQuestionAnswerer(
     () => options.owns,
     () => options.enabled ?? true,
     options.create,
+    options.collapsibleSingleChoiceOther === undefined
+      ? undefined
+      : () => options.collapsibleSingleChoiceOther ?? false,
   )
   return (question: AskUserQuestionRequest) => answer(question, noAnswerer)
 }
@@ -165,5 +169,117 @@ describe('ACP user-question elicitation', () => {
     await expect(asking).rejects.toMatchObject({ code: 'ASK_ABORTED' })
     operation.resolve({ action: 'accept', content: { q0: 'late' } })
     await operation.promise
+  })
+
+  it('maps collapsible single-choice qN_other for T3 while keeping multi-select and non-T3 contracts', async () => {
+    const seen: CreateElicitationRequest[] = []
+    const questions: AskUserQuestionRequest['questions'] = [
+      { id: 'note', question: 'Add a note?' },
+      {
+        id: 'route', header: 'Route', question: 'Which route?',
+        options: [{ label: 'Fast' }, { label: 'Safe' }],
+      },
+      {
+        id: 'targets', header: 'Targets', question: 'Which targets?',
+        options: [{ label: 'Tests' }, { label: 'Docs' }], multiSelect: true,
+      },
+    ]
+
+    const customAnswer = await answerer({
+      owns: 'session',
+      collapsibleSingleChoiceOther: true,
+      create: (wire) => {
+        seen.push(wire)
+        return Promise.resolve({
+          action: 'accept',
+          content: {
+            q0: 'Keep it local.',
+            q1_other: 'Use a custom cache.',
+            q2: ['Tests'],
+            q2_custom: 'Also run lint.',
+          },
+        })
+      },
+    })(request(questions))
+
+    expect(customAnswer).toEqual({
+      answers: [
+        { id: 'note', selected: [], custom: 'Keep it local.' },
+        { id: 'route', selected: [], custom: 'Use a custom cache.' },
+        { id: 'targets', selected: ['Tests'], custom: 'Also run lint.' },
+      ],
+    })
+    expect(seen[0]).toMatchObject({
+      mode: 'form',
+      sessionId: 'session',
+      requestedSchema: {
+        type: 'object',
+        properties: {
+          q0: { type: 'string', title: 'Add a note?', minLength: 1 },
+          q1: {
+            type: 'string',
+            title: 'Route',
+            oneOf: [{ const: 'Fast', title: 'Fast' }, { const: 'Safe', title: 'Safe' }],
+          },
+          q1_other: {
+            type: 'string',
+            title: 'Route — Other',
+            description: 'Optional free-text answer when the listed choices are insufficient.',
+          },
+          q2: {
+            type: 'array',
+            title: 'Targets',
+            items: { anyOf: [{ const: 'Tests', title: 'Tests' }, { const: 'Docs', title: 'Docs' }] },
+            minItems: 1,
+          },
+          q2_custom: {
+            type: 'string',
+            title: 'Targets — Other',
+            description: 'Optional free-text answer when the listed choices are insufficient.',
+          },
+        },
+        required: ['q0'],
+      },
+    })
+    const first = seen[0]
+    expect(first?.mode).toBe('form')
+    if (first?.mode !== 'form') throw new Error('expected form elicitation')
+    const schema = first.requestedSchema as { properties: Record<string, unknown> }
+    expect(schema.properties).not.toHaveProperty('q1_custom')
+    expect(schema.properties).not.toHaveProperty('q2_other')
+
+    const optionAnswer = await answerer({
+      owns: 'session',
+      collapsibleSingleChoiceOther: true,
+      create: () => Promise.resolve({ action: 'accept', content: { q0: 'Fast' } }),
+    })(request([{ id: 'route', question: 'Which?', options: [{ label: 'Fast' }, { label: 'Safe' }] }]))
+    expect(optionAnswer).toEqual({ answers: [{ id: 'route', selected: ['Fast'] }] })
+
+    await expect(answerer({
+      owns: 'session',
+      collapsibleSingleChoiceOther: true,
+      create: () => Promise.resolve({ action: 'accept', content: { q0_custom: 'wrong field' } }),
+    })(request([{ id: 'route', question: 'Which?', options: [{ label: 'Fast' }] }])))
+      .rejects.toMatchObject({ code: 'INVALID_ANSWER' })
+
+    await expect(answerer({
+      owns: 'session',
+      collapsibleSingleChoiceOther: true,
+      create: () => Promise.resolve({ action: 'accept', content: { q0_other: 42 as never } }),
+    })(request([{ id: 'route', question: 'Which?', options: [{ label: 'Fast' }] }])))
+      .rejects.toMatchObject({ code: 'INVALID_ANSWER' })
+
+    let sentWithoutForm = false
+    await expect(answerer({
+      owns: 'session',
+      enabled: false,
+      collapsibleSingleChoiceOther: true,
+      create: () => {
+        sentWithoutForm = true
+        return Promise.resolve({ action: 'cancel' })
+      },
+    })(request([{ id: 'route', question: 'Which?', options: [{ label: 'Fast' }] }])))
+      .rejects.toMatchObject({ code: 'NO_PROVIDER' })
+    expect(sentWithoutForm).toBe(false)
   })
 })

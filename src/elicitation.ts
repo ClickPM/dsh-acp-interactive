@@ -43,7 +43,11 @@ function propertyFor(question: AskUserQuestionItem): ElicitationPropertySchema {
     : { type: 'string', ...common, oneOf: choices }
 }
 
-function formRequest(request: AskUserQuestionRequest, sessionId: string): {
+function formRequest(
+  request: AskUserQuestionRequest,
+  sessionId: string,
+  collapsibleSingleChoiceOther: boolean,
+): {
   fields: QuestionField[]
   wire: CreateElicitationRequest
 } {
@@ -55,7 +59,9 @@ function formRequest(request: AskUserQuestionRequest, sessionId: string): {
     properties[valueKey] = propertyFor(question)
     if (!hasOptions) required.push(valueKey)
     if (!hasOptions) return { question, valueKey }
-    const customKey = `${valueKey}_custom`
+    const customKey = collapsibleSingleChoiceOther && question.multiSelect !== true
+      ? `${valueKey}_other`
+      : `${valueKey}_custom`
     properties[customKey] = {
       type: 'string',
       title: `${question.header ?? question.question} — Other`,
@@ -145,6 +151,8 @@ async function awaitElicitation(
  * @param owns - returns the session id only for an exact bridge-owned agent.
  * @param enabled - whether the initialized client advertised form elicitation.
  * @param create - ACP client request method.
+ * @param collapsibleSingleChoiceOther - whether the connected client folds optional
+ * `qN_other` single-choice companion fields into a single native choice+other control.
  * @returns listener suitable for `ctx.on('user-questions/request', ...)`.
  */
 export function acpQuestionAnswerer(
@@ -154,6 +162,7 @@ export function acpQuestionAnswerer(
     request: CreateElicitationRequest,
     options?: SendRequestOptions,
   ) => Promise<CreateElicitationResponse>,
+  collapsibleSingleChoiceOther: () => boolean = () => false,
 ): (
   request: AskUserQuestionRequest,
   next: () => Promise<AskUserQuestionAnswer>,
@@ -161,7 +170,7 @@ export function acpQuestionAnswerer(
   return async (request, next) => {
     const sessionId = owns(request)
     if (sessionId === undefined || !enabled()) return next()
-    const { fields, wire } = formRequest(request, sessionId)
+    const { fields, wire } = formRequest(request, sessionId, collapsibleSingleChoiceOther())
     const response = await awaitElicitation(request, create(
       wire,
       request.signal === undefined ? undefined : { cancellationSignal: request.signal },

@@ -1,16 +1,14 @@
-# Zed 交互式 ACP 插件方案
+# T3 Code 与 DeepSeek Harness 的 ACP 集成
 
 ## 目标
 
-提供一个独立的 `dsh-acp-interactive` Cordis 插件，让 Zed 通过 Agent Client Protocol（ACP）获得接近 Codex ACP 和 Claude ACP 的交互体验。Zed 负责会话界面、流式内容、工具卡片、审批控件和计划展示；DeepSeek Harness（dsh）继续负责模型调用、agent loop、工具执行、工作目录、沙箱、权限策略和生命周期。
+T3 Code 是首要交互目标。内置的 `acpRegistry` 驱动通过 JSON-RPC stdio 启动 `dsh-acp-interactive`，负责线程、模型选择器、流式内容、工具卡片、审批和计划界面。DeepSeek Harness（dsh）通过 Cordis 组合提供模型调用、agent loop、工具、工作目录、沙箱、权限和持久化。Zed 等客户端继续使用同一套 ACP v1 协议。
 
-这不是 Codex 插件，也不是 Zed 扩展。协议适配器作为 dsh 插件运行，通过 JSON-RPC stdio 与 Zed 通信。
-
-本项目采用“组合优先、上游贴合”的产品方向，不以追赶其他社区实现的功能数量为目标。Harness 已发布的领域插件继续拥有行为，ACP 层只承担适配、协商、投影和精确生命周期绑定；公开 CI、固定／最新上游兼容信号和真实 Zed 验证优先于新增功能。完整原则与实施顺序见[上游贴合、公开 CI 与 Zed 验证规范](upstream-alignment.md)。
+本仓库负责能力协商、事件投影、安装组合和会话生命周期绑定。T3 的可选主题通过客户端导入，启动器不读取或写入主题。设计依据及待验证的改进见 [T3 Code 适配分析](agent-notes/2026-12-11-t3-code.md)、[开发路线图](roadmap.md)与[客户端验证规范](upstream-alignment.md)。下文的历史阶段保留各自交付时的客户端与协议条件。
 
 ## 是否需要官方支持
 
-运行不需要 Zed 为 DeepSeek 或 dsh 增加专用内置支持。只要当前 Zed 版本支持在 `agent_servers` 中启动自定义 ACP agent，就可以把 dsh 的启动命令配置进去。Zed 官方支持会影响非标准 `_meta` 扩展和新 ACP 功能的兼容速度，但不是第一阶段的前置条件。
+T3 Code 使用本地 ACP 命令即可启动，Zed 则通过 `agent_servers` 启动。客户端决定如何展示消息和控件。只有客户端已经消费的兼容字段才值得适配，新增展示能力需在对应版本上验证。
 
 DeepSeek 官方同样不需要修改 API。适配器连接的是 dsh 的 agent 和事件模型；实际模型由外围 Cordis 组合注册的 provider 选择。通过 `$DSH_HOME/cordis.patch.yml`（并在缺失或为空时向后兼容映射旧版 `settings.yaml`）配合 `@deepseek-ai/dsh-credentials-local` 与 `@deepseek-ai/dsh-llm-pi-ai`，ACP server 可以读取当前用户 dsh home 中与 Pi Agent 桌面版相同的 provider profile 和凭据引用，同时保留各进程与 session 的隔离。
 
@@ -19,6 +17,7 @@ DeepSeek 官方同样不需要修改 API。适配器连接的是 dsh 的 agent �
 - `@deepseek-ai/dsh-acp` 保持 automation-only，继续服务程序化 ACP 客户端和进程外 subagent。
 - `dsh-acp-interactive` 是面向编辑器和人的独立 UI transport，不被 automation ACP 的最小协议面约束。
 - 本仓库发布 `dsh-acp-interactive` launcher 与 `config/cordis.yml` 完整组合；Zed 与 T3 Code（`driver: "acpRegistry"`）直接启动安装后的命令，不依赖 DeepSeek Harness 源码 checkout。
+- [DSH Clawd](../integrations/t3/dsh-clawd.json) 是 npm 包内置的 T3 主题，发布流程也把同一文件作为附件。图标样式只匹配选择器中实例 ID 与 Registry ID 完全一致的 ACP 回退图标。主题导入和启用由 T3 管理。
 - ACP 只投影 dsh 已经拥有的状态，不让编辑器代替 dsh 执行工具或扩大文件访问范围。
 
 独立 launcher 使用经过评审的 editor profile，不自动复制官方完整 profile。`config/editor-profile.json` 固化准入规则、选入能力、暂缓能力和官方参考快照；对账检查只报告候选包、人类命令、必要 provider 与关键 consumer 的变化，必须经显式评审后才修改 `config/cordis.yml`。当前基线（`0.2.2-rc.5` / `1.5.0`）选入 `61` 个已发布的 bare 插件与 `7` 项已评审能力——涵盖本地 filesystem search 及其 cooperative timeout policy、web、原生工具执行器（`dsh-tool-executor-native`）、会话工作目录（`dsh-working-directory`），以及进程内 subagent；LSP、持久终端、continuable 控制工具与进程外 subagent backend、workflow、`web-deepseek-api`、`agent-team`、`tool-working-directory`、`tool-executor-ptc`、spill/pruning 策略及辅助上下文／Deliverable 工具继续暂缓。相关决定见 [Editor Profile Agent Note](agent-notes/2026-08-26-editor-profile.md)、[In-Process Subagents Agent Note](agent-notes/2026-09-10-in-process-subagents.md) 与 [Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md)。
@@ -28,7 +27,7 @@ DeepSeek 官方同样不需要修改 API。适配器连接的是 dsh 的 agent �
 ## 数据流
 
 ```text
-Zed Agent Panel
+T3 Code (acpRegistry) / Zed Agent Panel
     | ACP JSON-RPC over stdio
     v
 dsh-acp-interactive
@@ -132,9 +131,17 @@ dsh agent loop -> selected provider (DeepSeek or user-configured route)
 - **零磁盘残留探针会话**：识别 `clientName === 't3-code-provider-test' || clientName === 't3-code-provider-probe'` 且 `mcpServers: []` 的探针会话，通过 `ctx.sessions.prepare` 构造未物化的 `SessionRecord`（不调用 `agents.create()`），正常计算并响应 `configOptions`、`modes` 与 `available_commands_update`，在取消、关闭或拆卸时零刷盘且不在 `$DSH_HOME/acp-sessions` 下留下任何文件；仅当后续收到 `prompt`、`setSessionConfigOption` 或 `setSessionMode` 时才通过 `materializeProbeRecord` 惰性创建 `Agent`；
 - **严格图片能力声明与纯文字路由快速拒绝**：`imagePromptEnabled` 要求挂载了 `attachments` 且 `imageLimits.mediaTypes` 至少包含一种 ACP 光栅格式（`image/png`、`image/jpeg`、`image/webp`、`image/gif`），并在 `admitPrompt` 调用 `saveImages` 持久化字节前对纯文字模型（如 `deepseek-v4-pro`）以 `-32602` 拒绝图片。
 
+## T3 Code 适配（2.0.0）
+
+无 MCP 的 T3 探针在会话配置队列里校验和暂存模型与档位。只有首次提示、权限预设或模式变更才需要创建代理。适配器在写入暂存选择前接管代理，写入失败时重试仍使用同一个代理和选择。T3 单选表单、技能目录和模型显示名只对已识别的客户端生效。计划模式和权限继续分别由 Harness 管理。详见[实现与审计记录](agent-notes/2026-12-11-t3-code.md)。
+
 ## 后续阶段
 
-后续开发按协议基线、Editor Profile 与 ACP 投影闭包、session-scoped MCP、完整 Session 管理、丰富内容与实时 UI 五个阶段推进。Additional directories 由独立 DSH 插件项目负责，不属于本仓库的交付路线。每个阶段的交付范围、验收条件和先后依赖见[后续开发路线图](roadmap.md)。
+后续开发优先处理 T3 模型探测、会话隔离与交互适配，范围和验收条件见[后续开发路线图](roadmap.md)。Additional directories 由独立 DSH 插件项目负责。
+
+## T3 Code 连接方式
+
+在 Providers 中添加本地命令，按[安装说明](../README.zh.md#在-t3-code-中使用)指定可执行文件和参数。T3 的实例 ID 标识选择器中的一个入口。该入口可以包含多个 Harness provider，切换路由仍使用 ACP 返回的完整模型 ID。可选主题只依赖客户端展示的数据，未导入主题时可用相同的模型和思考档位。
 
 ## Zed 连接方式
 

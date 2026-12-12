@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { planModeDirectory, sessionModes } from '../src/modes.js'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { currentModeId, planModeDirectory, sessionModes } from '../src/modes.js'
 
 const agent = {} as Agent
+const preparedSession = { header: { id: 'prepared' } } as unknown as Session
 
 function context(state?: { active: boolean; pending?: boolean }): Context {
   return {
@@ -17,9 +19,10 @@ describe('ACP plan-mode projection', () => {
   it('omits modes without the service and projects committed or pending state', () => {
     const absent = context()
     expect(planModeDirectory(absent)).toBeUndefined()
+    expect(currentModeId(absent, agent)).toBeUndefined()
     expect(sessionModes(absent, agent)).toBeUndefined()
 
-    for (const [state, currentModeId] of [
+    for (const [state, modeId] of [
       [{ active: false }, 'default'],
       [{ active: true }, 'plan'],
       [{ active: false, pending: true }, 'plan'],
@@ -27,6 +30,8 @@ describe('ACP plan-mode projection', () => {
     ] as const) {
       const ctx = context(state)
       expect(planModeDirectory(ctx)).toBeDefined()
+      expect(currentModeId(ctx, agent)).toBe(modeId)
+      expect(currentModeId(ctx, preparedSession)).toBe(modeId)
       expect(sessionModes(ctx, agent)).toEqual({
         availableModes: [
           {
@@ -38,7 +43,7 @@ describe('ACP plan-mode projection', () => {
             description: 'Develop and review a plan before carrying it out.',
           },
         ],
-        currentModeId,
+        currentModeId: modeId,
       })
     }
   })

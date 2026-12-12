@@ -2,7 +2,17 @@
 
 [中文](roadmap.md) | English
 
-This reference defines the recommended development order for `dsh-acp-interactive` after the self-contained Zed integration. ACP owns editor-agent communication fields and lifecycle methods; this plugin owns protocol adaptation and Cordis composition; DeepSeek Harness continues to own model, tool, skill, permission, persistence, and agent-loop behavior.
+T3 Code is the primary client. We prioritize the DeepSeek Harness experience through `acpRegistry` while maintaining support for Zed and other ACP v1 clients. This repository owns Cordis composition and protocol projection. Harness plugins own domain behavior.
+
+## T3 Code priorities
+
+The [integration study](agent-notes/2026-12-11-t3-code.md) (Chinese) uses T3 Code 0.1.15 and this project's 1.5.1 launcher as its baseline. Version `2.0.0` bundles the [DSH Clawd theme](../integrations/t3/dsh-clawd.json). See the [installation instructions](../README.md#bundled-t3-theme) to enable it. This release includes three areas of T3 integration.
+
+1. [P0 model selection and discovery](agent-notes/2026-12-11-t3-p0-model-probe.md) covers duplicate labels, defaults without reasoning levels, switching in MCP-free probes without leaving files, and applying the selection on the first real request.
+2. [P1 questions, plans and skills](agent-notes/2026-12-11-t3-p1-interaction.md) adds inline custom answers to single-choice questions, mode updates after plan review, and `$name` invocation from Skills.
+3. [P2 long tasks and recovery](agent-notes/2026-12-11-p2-t3-long-tasks-mcp-subagents.md) covers session MCP identities, child cancellation, usage after compaction, bounded log previews and process isolation for development servers.
+
+Desktop acceptance still needs to cover theme import, the Plan switch, long-session recovery and Preview port ownership. Navigable child threads, model-specific image controls and model grouping need client support.
 
 ## Current Baseline
 
@@ -27,13 +37,13 @@ prints the key. See the
 
 Version `1.3.0` adds in-process subagents to the editor profile as a Stage B selection: the published subagent registry, its spawn and fork backends, and the delegation tools, projected as one parent tool card per delegation with the cancellation, settlement, late-event suppression, and teardown coverage that the Stage B acceptance criteria require.
 
-Version `1.5.0` aligns the composed profile (`61` bare plugins, `7` reviewed capabilities in `config/editor-profile.json`) with DeepSeek Harness `0.2.2-rc.5`: adding `@deepseek-ai/dsh-working-directory` and `@deepseek-ai/dsh-tool-executor-native`, removing deleted `@deepseek-ai/dsh-invariants`, adopting per-step `agent.model` (`installModelSelection`), migrating subagents to managed activations (`delivery: 'parent'`, `waitForTreeWork` / `drainDescendants` / `interrupt`, cards held open until `subagent/end`, `origin === 'subagent'` exclusion, `DELEGATED_CALLER` protection in `dsh-user-questions`), and resolving four T3 Code (`driver: "acpRegistry"`) compatibility issues (hybrid v2/v1 `initialize`, space-in-path stdio MCP bridges, zero-disk-residue ephemeral probes, and raster-gated image admission with fail-closed text-only route checks). Version `1.5.1` builds on the same baseline with pipelined credential readiness, per-model reasoning metadata, bounded abortable Loader startup readiness for user-patched `- insert:` MCP servers, same-name session MCP shadowing, and early `stdin`-EOF teardown in `bin.ts`. Continuable subagent control tools (`dsh-tool-subagent-control`), `dsh-agent-team`, `dsh-web-deepseek-api`, `dsh-tool-working-directory`, `dsh-tool-executor-ptc`, spill/pruning policies, and out-of-process subagent backends remain deferred. See the [User-Patched MCP Startup Readiness Agent Note](agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md), the [In-Process Subagents Agent Note](agent-notes/2026-09-10-in-process-subagents.md), and the [Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md).
+Version `1.5.0` aligns the composed profile (`61` bare plugins, `7` reviewed capabilities in `config/editor-profile.json`) with DeepSeek Harness `0.2.2-rc.5`: adding `@deepseek-ai/dsh-working-directory` and `@deepseek-ai/dsh-tool-executor-native`, removing deleted `@deepseek-ai/dsh-invariants`, adopting per-step `agent.model` (`installModelSelection`), migrating subagents to managed activations (`delivery: 'parent'`, `waitForTreeWork` / `drainDescendants` / `interrupt`, cards held open until `subagent/end`, `origin === 'subagent'` exclusion, `DELEGATED_CALLER` protection in `dsh-user-questions`), and resolving four T3 Code (`driver: "acpRegistry"`) compatibility issues (hybrid v2/v1 `initialize`, space-in-path stdio MCP bridges, read-only probes that leave no session files, and raster-gated image admission with fail-closed text-only route checks). Version `1.5.1` builds on the same baseline with pipelined credential readiness, per-model reasoning metadata, bounded abortable Loader startup readiness for user-patched `- insert:` MCP servers, same-name session MCP shadowing, and early `stdin`-EOF teardown in `bin.ts`. Continuable subagent control tools (`dsh-tool-subagent-control`), `dsh-agent-team`, `dsh-web-deepseek-api`, `dsh-tool-working-directory`, `dsh-tool-executor-ptc`, spill/pruning policies, and out-of-process subagent backends remain deferred. See the [User-Patched MCP Startup Readiness Agent Note](agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md), the [In-Process Subagents Agent Note](agent-notes/2026-09-10-in-process-subagents.md), and the [Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md).
 
-Before new feature development resumes, the current quality-first order is `Q0 → Q1 → Q2 → Q3 → Q4`: provenance boundaries, public cross-platform CI, pinned/upstream-tip compatibility lanes, real Zed validation, and release/Registry evidence. Feature tables from other community implementations are not roadmap inputs. See [Upstream Alignment, Public CI, and Zed Validation](upstream-alignment.en.md) for the principles, acceptance gates, and non-goals.
+Quality checks retain the `Q0 → Q1 → Q2 → Q3 → Q4` sequence. Q3 prioritizes real T3 Code acceptance and retains Zed regression checks. See [Upstream Alignment, Public CI, and Client Validation](upstream-alignment.en.md).
 
 ## Capability Integration Boundary
 
-This repository does not implement DeepSeek Harness domain capabilities. Web access, file search, LSP, terminals, subagents, workflows, spill, tool-result pruning, timeouts, loop guards, and their execution semantics, policies, and domain events remain owned by their Harness plugins. This repository owns only two kinds of work: composing published Harness plugins that are suitable for an editor into the standalone launcher with a complete install/runtime dependency closure, and reliably exposing the requests, events, and lifecycle those plugins already provide to Zed through generic ACP protocol surfaces.
+This repository does not implement DeepSeek Harness domain capabilities. Web access, file search, LSP, terminals, subagents, workflows, spill, tool-result pruning, timeouts, loop guards, and their execution semantics, policies, and domain events remain owned by their Harness plugins. This repository owns only two kinds of work: composing published Harness plugins that are suitable for an editor into the standalone launcher with a complete install/runtime dependency closure, and reliably exposing the requests, events, and lifecycle those plugins already provide to T3 Code and other clients through ACP.
 
 Multi-root registration, sandbox policy, and cross-capability enforcement for Additional directories belong to the independent `dsh-additional-directories` DSH plugin project, not this repository. Until that project provides a complete published Service Definition, Provider, and Consumer closure, this bridge continues to reject non-empty `additionalDirectories` explicitly and makes no release commitment for the capability in this roadmap.
 
@@ -115,7 +125,7 @@ Accept MCP server configuration supplied by Zed and adapt the published Harness 
 
 ## Stage D: Complete Session Management
 
-Status: D1, “Session lifecycle reliability,” is complete in `0.8.1`; Stage D as a whole remains incomplete. The transport will not substitute for unavailable DSH deletion, metadata-pagination, or `updatedAt` capabilities, and ACP session fork still waits for a stable protocol and Zed support. See the [Session Lifecycle D1 Agent Note](agent-notes/2026-08-27-session-lifecycle-d1.md) for the lifecycle decision.
+Status: D1, “Session lifecycle reliability,” is complete in `0.8.1`; Stage D as a whole remains incomplete. The transport will not substitute for unavailable DSH deletion, metadata-pagination, or `updatedAt` capabilities, and ACP session fork still waits for a stable protocol and T3 Code support. See the [Session Lifecycle D1 Agent Note](agent-notes/2026-08-27-session-lifecycle-d1.md) for the lifecycle decision.
 
 ### Objective
 
@@ -126,7 +136,7 @@ Complete discovery and deletion for large session histories while preserving der
 - Add a backend-independent delete operation to the Harness persistence capability before implementing ACP `session/delete`;
 - add stable opaque cursors, pagination, and authoritative `updatedAt` values to `session/list`;
 - reconcile deletion across the JSONL source of truth, attachments, checkpoints, and session-query derived indexes;
-- project Harness session forks after ACP session fork stabilizes and Zed supports it;
+- project Harness session forks after ACP session fork stabilizes and T3 Code supports it;
 - D1 adds concurrent list/load/resume/close, same-session restore exclusion, a close durability barrier, and real multi-process JSONL recovery coverage; concurrent delete coverage remains deferred with deletion itself.
 
 ### Acceptance
@@ -138,18 +148,18 @@ Complete discovery and deletion for large session histories while preserving der
 
 ## Stage E: Rich Content and Real-Time UI
 
-Status: `Deferred`. Core ACP v1 usage does not depend on this stage. Re-evaluate it only when there is concrete editor demand and the corresponding ACP/Zed surface and Harness domain capability have a complete lifecycle. This status does not prevent correctness fixes to existing projections.
+Status: `Deferred`. Core ACP v1 usage does not depend on this stage. Re-evaluate it only when there is concrete editor demand and the corresponding ACP/T3 Code surface and Harness domain capability have a complete lifecycle. This status does not prevent correctness fixes to existing projections.
 
 ### Objective
 
-Improve Zed presentation for long-running work, terminals, and multimedia results.
+Improve T3 Code presentation for long-running work, terminals, and multimedia results.
 
 ### Deliverables
 
 - Stream terminal output incrementally while retaining a text fallback for clients without the extension;
 - admit, persist, validate against model modalities, and replay audio and embedded resources;
 - project tool-result images and complete diff states such as deleted files;
-- adopt plan operations, session compaction, and session notices after the corresponding ACP features stabilize and Zed supports them;
+- adopt plan operations, session compaction, and session notices after the corresponding ACP features stabilize and T3 Code supports them;
 - make large-content limits configurable and reuse Harness spill and compaction providers.
 
 ### Acceptance
@@ -166,10 +176,10 @@ Every stage preserves these rules:
 - each capability has a complete Service Definition, Provider, and Consumer composition, and missing prerequisites either fail loading or suppress advertisement;
 - sessions, connections, agents, working directories, skills, MCP servers, approvals, model selections, and cancellation signals remain exactly isolated;
 - model-visible content enters the session log before the request, while ACP updates intended only for the UI never enter model context;
-- new user-visible behavior adds unit tests, real Loader/ACP tests, cancellation and multi-session coverage, and applicable Zed compatibility validation;
+- new user-visible behavior adds unit tests, real Loader/ACP tests, cancellation and multi-session coverage, T3 Code validation, and applicable Zed compatibility validation;
 - every non-trivial development run includes the repository suite and the `test:harness` official compatibility suite; the official checkout supplies current test input only and never becomes an installation or runtime dependency;
 - the package profile, manifest, lockfile, README, design reference, and release documentation remain synchronized in one version update.
 
 ## Recommended Order
 
-The functional dependency order remains `A → B → C → D`, but the project currently completes the quality sequence `Q0 → Q1 → Q2 → Q3 → Q4` first. Stage A fixes the protocol baseline and Stage B fixes the editor profile's admission, composition, and generic-projection boundaries, making both prerequisites for later feature work. Stage B neither blocks independent Harness capability development nor requires this repository to reproduce the complete official profile. Stage C adds per-session external-tool lifecycle and Stage D expands durable state; both follow stable isolation and ownership rules. Stage E is `Deferred`, outside the active release plan, and resumes only when demand and prerequisites mature. Additional directories proceeds in an independent DSH plugin project and is not part of this sequence.
+T3 work follows the priorities above. The underlying functional dependency order remains `A → B → C → D`, but the project currently completes the quality sequence `Q0 → Q1 → Q2 → Q3 → Q4` first. Stage A fixes the protocol baseline and Stage B fixes the editor profile's admission, composition, and generic-projection boundaries, making both prerequisites for later feature work. Stage B neither blocks independent Harness capability development nor requires this repository to reproduce the complete official profile. Stage C adds per-session external-tool lifecycle and Stage D expands durable state; both follow stable isolation and ownership rules. Stage E is `Deferred`, outside the active release plan, and resumes only when demand and prerequisites mature. Additional directories proceeds in an independent DSH plugin project and is not part of this sequence.

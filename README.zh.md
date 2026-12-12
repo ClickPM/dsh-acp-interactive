@@ -1,154 +1,104 @@
-# dsh-acp-interactive
+# DeepSeek Harness · T3 Code 特别适配版
+
+[English](README.md) | **简体中文** · [安装](#安装或升级) · [下载主题](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/dsh-clawd.json) · [2.0.0 更新记录](CHANGELOG.zh.md#200)
 
 [![npm](https://img.shields.io/npm/v/deepseekharness-acp-interactive)](https://www.npmjs.com/package/deepseekharness-acp-interactive)
 [![CI](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml/badge.svg)](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml)
-[![Registry auth check](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/registry-auth.yml/badge.svg)](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/registry-auth.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[English](README.md) | 中文
+在 **T3 Code** 里选择 DeepSeek 模型和思考强度，评审计划，调用项目技能，跟踪工具与子任务。`dsh-acp-interactive` 通过 T3 内置的 `acpRegistry` 驱动连接 DeepSeek Harness。T3 负责交互，Harness 在运行代理的机器上执行工具、处理审批并保存会话。
 
-面向编辑器的 Agent Client Protocol JSON-RPC stdio 服务器。它按需创建 dsh agent，并把实时 session 事件投影为 ACP 消息、思考、工具、审批、计划、标题、用量和命令更新。首个兼容目标是 Zed，启动器同时也支持 T3 Code 的本地 ACP 注册（`driver: "acpRegistry"`）。
+**2.0.0** 将 T3 Code 作为首要客户端，随包提供 **DSH Clawd** 粒子主题。启动器已包含所需的 Harness 插件和 Cordis 配置，无需下载 Harness 源码。项目由社区独立维护，与 DeepSeek 和 T3 Code 均无隶属关系。
 
-本包同时发布 UI transport 插件和 `dsh-acp-interactive` 可执行程序。transport 不承载领域逻辑；可执行程序加载随包发布的完整 Cordis 组合（`config/cordis.yml`）——DeepSeek 与用户 provider、agent spine、`dsh-working-directory`、`dsh-tool-executor-native`、模型生成的会话标题、文件与 filesystem-search 工具、进程内 subagent、shell、权限、持久化、人类命令及 ACP transport——因此普通用户无需安装或修改 DeepSeek Harness 源码。本 UI bridge 与上游 automation-only ACP transport 相互独立。
+## 安装或升级
 
-`dsh-acp-interactive` 是独立的社区维护项目，与 DeepSeek 和 Zed Industries 没有隶属或背书关系；它把已发布的 `@deepseek-ai/dsh-*` 包组合在经过评审的 editor profile 之后，不自称 DeepSeek 官方 ACP agent。
-
-## 快速开始
+在运行代理的机器上安装 Node.js `22.19.0` 及以上的 22.x 版本，或 Node.js `24` 及以上版本。远端工作区需要在远端安装。
 
 ```sh
-npm install --global deepseekharness-acp-interactive
+npm install --global deepseekharness-acp-interactive@2.0.0
 dsh-acp-interactive --setup
 ```
 
-`--setup` 通过 Harness 凭据存储保存 `DEEPSEEK_API_KEY`，不会回显。然后在 Zed 的 `settings.json`（按 `Ctrl+Shift+P` / `Cmd+Shift+P` 输入 `zed: open settings` 打开）中登记已安装的命令；Windows 上使用 `where.exe dsh-acp-interactive` 打印的绝对路径（注意使用正斜杠 `/` 或双反斜杠 `\\`），macOS / Linux 上使用 `which dsh-acp-interactive`：
+首次配置时，按提示输入 DeepSeek API Key。输入不会回显，密钥由 Harness 凭据服务保存。若该进程已能读取 `DEEPSEEK_API_KEY`，可以跳过 `--setup`。
 
-```json
-{
-  "agent_servers": {
-    "dsh-acp-interactive": {
-      "type": "custom",
-      "command": "C:/Users/you/AppData/Roaming/npm/dsh-acp-interactive.cmd",
-      "args": []
-    }
-  }
-}
-```
+从 1.x 升级时可沿用原命令、凭据和会话目录。重启 T3 中的代理进程，让新版本生效。
 
-保存后，在 Zed 的 Agent 面板（快捷键 `Ctrl+?` / `Cmd+?`）顶部的下拉列表中选择 `dsh-acp-interactive` 即可启用。若要在 **T3 Code** 中配合 Zed 进行本地 ACP 注册，请将已安装的 `dsh-acp-interactive` 启动器配置为 `driver: "acpRegistry"`：服务端支持 v2/v1 混合 `initialize` 握手、在含空格路径的 stdio MCP bridge 中保留显式环境变量，并在 `t3-code-provider-test` / `t3-code-provider-probe` 探针会话结束时不向磁盘写入任何会话文件。JSONL session 存在 dsh home（见[配置](#配置)）下的 `acp-sessions`，按各 session 的 cwd 分目录，与 server 从哪个目录启动无关；设置 `DSH_ACP_SESSIONS_ROOT` 可改存别处。每个 server 进程使用独立的内存 SQLite session-query 索引，因此多个编辑器进程可以共享 JSONL 真源而不争用派生索引。
+## 在 T3 Code 中使用
 
-跳过 `--setup` 也可以：没有存好 key 时新开的线程会显示 `Configure DeepSeek API key` 操作，点击后运行同一个流程（见[认证](#认证)）；不支持 terminal authentication 的客户端则以 agent 类型方法收到同样的说明。
+以下菜单路径以 T3 Code `0.1.15` 为准。
 
-发布的 tarball 已包含构建好的 `lib/`，安装时不运行构建步骤。每个已发布版本都对应一个 `vX.Y.Z` tag 和一条 [GitHub Release](https://github.com/ClickPM/dsh-acp-interactive/releases)，其附件包含 tarball 及其 SHA-256 校验值，因此安装结果可以对照打 tag 的源码审计。受支持版本与能力验证状态见 [Zed 兼容矩阵](docs/compatibility.md)；当前发布跟进 DeepSeek Harness `0.2.2-rc.5` 基线，并以 ACP SDK `1.4.0` 的稳定 v1 schema 为基础（接收 `protocolVersion >= 1` 并返回 `1`）。
+1. 打开 **Settings → Providers → Add provider → Show more → Use local command**。
+2. 按下表填写可执行文件和参数。表中的命令在代理所在机器的终端运行，把输出的绝对路径填入 T3。
+3. 建议将 **Instance ID** 设为 `dsh-acp-interactive`，方便主题准确识别。保存后新建线程，在模型选择器中选中该实例和模型。
 
-## 在 Zed 中的样子
+| 平台 | 查找可执行文件 | 查找启动参数 |
+| --- | --- | --- |
+| macOS / Linux | `command -v dsh-acp-interactive` | 留空 |
+| Windows PowerShell | `(Get-Command node.exe).Source` | `Join-Path (npm root -g) 'deepseekharness-acp-interactive/lib/bin.js'` |
 
-![Zed agent 面板中运行 DeepSeek Harness Interactive，旁边是编辑器，输入框底部有模型、推理强度和权限选择器](assets/zed-overview.png)
+Windows 上直接启动 `node.exe`，将 `lib/bin.js` 的完整路径作为**单个参数**传入，即使路径包含空格。T3 的本地命令入口不接受 `.cmd` 或 `.bat` 启动器。`--setup` 仅用于配置凭据，请勿放进启动参数。
 
-`/` 面板列出从已组合的 Harness 插件中发现的人类命令；权限与推理强度选择器是 ACP session 配置项，分别由 Harness 权限 preset 和所选模型公布的 effort 支撑。
+## 在一个线程里完成开发任务
 
-![斜杠命令面板：compact、feedback、goal、permission、plan](assets/zed-commands.png)
+例如，先在 Plan 模式下发送「检查这个仓库的测试，找出最慢的一组，给出优化计划」。评审时可以直接写修改意见。明确批准计划后，Harness 才会退出计划模式，文件写入和命令执行仍受原权限策略约束。
 
-![权限 preset 选择器（read-only、workspace-write、danger-full-access）与推理强度选择器（Default、Off、Low、High、Max）](assets/zed-controls.png)
+| 操作 | T3 中的行为 |
+| --- | --- |
+| 切换模型和思考强度 | 同名模型附加提供商或模型 ID。`Default` 使用提供商默认值，`Off` 仅在模型支持时显示。切换在下一次模型请求生效。 |
+| 回答问题 | 单选题的选项和「其他」输入框位于同一张卡片。多选题保留独立补充栏。 |
+| 调用技能 | 从 **Skills** 选择 `$name`。执行前按当前目录和会话重新校验，真实命令与技能重名时命令优先。 |
+| 检查工具与子任务 | 查看文件差异、终端结果和会话 MCP 工具来源。嵌套子任务汇总到父卡片，取消时一并中断。 |
+| 继续长任务 | 使用 `/compact` 压缩上下文并刷新用量。长日志卡片保留尾部，持久记录和模型输入仍保留完整工具输出。 |
 
-### 认证
+还可使用 `/plan`、`/permission`、`/goal` 和 `/feedback`。Harness 的 `Permission` 管理沙箱与审批，和 T3 自身的权限设置相互独立。
 
-没有存储 key 时新开线程，`session/new` 返回 `auth_required`，Zed 随即展示 `Configure DeepSeek API key` 操作和 agent 自己给出的说明。点击后 Zed 以终端任务运行 `--setup`；该终端退出后，Zed 用存好的 key 重试 `session/new`。
+## 内置 T3 主题
 
-![Zed 的认证面板："Authenticate to DeepSeek Harness"、Configure DeepSeek API key 按钮，以及 DEEPSEEK_API_KEY 未配置的提示](assets/zed-auth.png)
+[下载 DSH Clawd](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/dsh-clawd.json) · [查看主题源码](integrations/t3/dsh-clawd.json) · [下载 SHA-256 校验清单](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/SHA256SUMS.txt)
 
-![点击之后：线程显示 "Authenticating to DeepSeek Harness…"，Zed 正在运行 Configure DeepSeek API key 终端任务](assets/zed-auth-terminal.png)
+在使用 T3 界面的设备上，打开 **Settings → Themes**，导入并启用 `dsh-clawd.json`。全局安装的 npm 包也包含同一文件，位于 `npm root -g` 返回的目录下的 `deepseekharness-acp-interactive/integrations/t3/dsh-clawd.json`。
 
-### 权限
+- **鲸鱼图标只替换本项目的通用 ACP 图标。** 模型选择器只匹配实例 ID `dsh-acp-interactive`。已有图标、账号徽标、输入框图标和其他实例均保持原样。
+- 明暗配色、紧凑布局、思考强度滑轨和粒子效果适用于整个主题。可选档位由模型提供。系统开启减少动态效果时，粒子动画停用。
+- 安装或更新 npm 包不会自动切换主题。若已导入旧版主题，请重新导入新版 JSON。
 
-工具调用在 Harness 沙箱内执行。`read-only` preset 下的写入会被拒绝并附带沙箱的升级提示；重试的调用以 ACP permission request 的形式到达 Zed，给出 `Allow once` / `Reject`，批准后的写入及其回读以工具卡片呈现。
+## 配置与数据
 
-![read-only 下被拒绝的写入，随后升级后的写入等待 Allow once 或 Reject](assets/zed-permission.png)
+默认数据目录为 `~/.dsh`，可通过 `DSH_HOME` 指定。多个 T3 实例需要独立的模型目录或凭据时，可为每个代理进程设置不同的 `DSH_HOME`。
 
-![批准后的写入卡片及其内容、回读，以及创建出的文件](assets/zed-edit-result.png)
+| 路径 | 用途 |
+| --- | --- |
+| `cordis.patch.yml` | 自定义模型提供商和 MCP 服务。文件缺失或为空时回退到旧版 `settings.yaml`。 |
+| `.credentials.yaml` | Harness 管理的凭据。自定义提供商的 `apiKeyEnv` 应与对应的凭据引用名一致。 |
+| `acp-sessions/` | 按工作目录保存 JSONL 会话。可用 `DSH_ACP_SESSIONS_ROOT` 单独更改位置。 |
 
-## 1.5.1 新增
+无 MCP 的 T3 目录探针可切换模型和思考档位，关闭后不会留下空会话。会话 MCP 支持 stdio 与 Streamable HTTP。同名服务以当前会话传入的配置为准，其他会话不受影响。
 
-`1.5.1` 沿用 DeepSeek Harness `0.2.2-rc.5` 基线，修复启动就绪竞态并完善多 provider T3 Code 兼容：
+## 使用提示
 
-- **用户补丁 MCP 启动就绪与同名遮蔽**：非探针 `session/new`、`session/load`、`session/resume` 以及探针物化前会有界且可取消地等待初始 Cordis Loader 启动完成（`startupReadyTimeoutMs`，默认 `10000ms`），确保首轮与进程内 `spawn`/`fork` subagent 稳定可见 `$DSH_HOME/cordis.patch.yml` 中 `- insert:` 挂载的 `@deepseek-ai/dsh-mcp-client` 工具；客户端传入同名 `serverName` 时动态遮蔽同命名空间的根级工具与指令，同时 `bin.ts` 在 `boot()` 准备阶段即挂好 `stdin` EOF／信号退出，避免远端挂起拖住进程。
-- **流水线凭据就绪与每模型思考档位元数据**：`session/new` 与 `configOptions` 等待 `dsh-credentials-local` 加载完成再构建 `llm-pi-ai` 目录，`session/new` / `load` / `resume` 同步返回每模型思考档位兼容元数据（`models.availableModels[]._meta`）。
-- **0.2.2-rc.5 运行时对齐与 T3 Code ACP 集成**（承接 `1.5.0`）：组合 `@deepseek-ai/dsh-working-directory`、`@deepseek-ai/dsh-tool-executor-native`、按 step 生效的 `agent.model`、受管进程内 subagent（`waitForTreeWork` / `drainDescendants` / `interrupt`）、v2/v1 混合 `initialize`、含空格路径 stdio MCP bridge、零磁盘残留探针会话与严格光栅图片准入。
+- **找不到模型或思考档位**　T3 Code `0.1.15` 最多列出 256 个模型，会过滤编码后超过 128 个字符的路由 ID。默认模型没有思考档位时，首次发现可能逐个探测其他模型。
+- **图片被拒绝**　请切换到声明支持图片的模型。自定义模型需要在目录条目中配置 `inputModalities: [text, image]`。
+- **希望展示技能名而不调用它**　T3 以纯文本发送技能。手写独立的 `$name` 也会触发可用技能，展示示例时请用反引号包裹。Harness 重放历史时会显示转换后的 `/name`。
 
-详见 [User-Patched MCP Startup Readiness Agent Note](docs/agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md)、[Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](docs/agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md)、[In-Process Subagents Agent Note](docs/agent-notes/2026-09-10-in-process-subagents.md)，更早版本见[更新日志](CHANGELOG.zh.md)。
+## 文档与开发
 
-## 配置
+[行为参考](docs/reference.md) · [T3 适配与验证记录](docs/agent-notes/2026-12-11-t3-code.md) · [路线图](docs/roadmap.md) · [更新日志](CHANGELOG.zh.md)
 
-状态保存在 dsh home（`$DSH_HOME`，未设置时为当前用户默认的 `.dsh` 目录）：`cordis.patch.yml` 保存本部署的用户 patch 层，`.credentials.yaml` 保存凭据。上游 `0.2.0-rc.1` 移除了全局 `settings.yaml` 与 `@deepseek-ai/dsh-settings-file`，因此 patch 层是启动时叠加在组合之上的一组 loader 条目（`id`、可选 `name`、`config`）；launcher 读取 `$DSH_HOME/cordis.patch.yml`，仅在该文件缺失或为空时才回退到旧的 `settings.yaml`（逐条映射）。因此 Pi Agent 桌面版与 Zed ACP 可以共享 provider、模型目录和凭据引用，无需把 API key 复制进 Zed 或 `cordis.yml`；profile 的 `apiKeyEnv` 必须与 `.credentials.yaml` 的 `refs` 键名一致，两者仍是相互隔离的进程和 session。休眠挂载的 `llm-pi-ai` 按打补丁后的 `providers` 字典注册每条 route。Pi 使用自己的 `$DSH_HOME/profiles/<profile>/cordis.patch.yml`，改这里的文件不会影响 Pi 的 route。
+本版本基于 DeepSeek Harness `0.2.2-rc.5` 和 ACP SDK `1.4.0`。同一启动器仍支持 [Zed 等 ACP v1 客户端](docs/compatibility.md)。
 
-启动时，Windows 注册原生 `pwsh` 工具，Linux 和 macOS 注册 `bash` 工具；两套工具不会同时进入模型目录。stdout 只传输 JSON-RPC 帧。
+### 验证与 ACP Registry
 
-官方 `@deepseek-ai/dsh-llm-deepseek-api-key` 默认采用 `DEFAULT_MODELS`（`deepseek-flash` 支持 `[text, image]`，`deepseek-v4-pro` 仅支持文字）并通过 `/models` 刷新。显式配置自定义支持图片的模型时仍必须声明输入模态，否则 bridge 会在持久化字节或将 prompt 入队前以 `-32602` 拒绝图片输入（且 `promptCapabilities.image` 需要已挂载支持光栅图片 MIME 类型的 attachment store）：
-
-```yaml
-- id: deepseek-flash
-  inputModalities: [text, image]
-```
-
-需要自定义部署时，也可以只使用 transport export，并把它放进专用 ACP stdio 组合；其中 `provider` 和 `model` 仅决定新 session 的初始 route，不会限制模型选择器：
-
-```yaml
-- id: credentials
-  name: '@deepseek-ai/dsh-credentials-local'
-
-- id: llm-pi-ai
-  name: '@deepseek-ai/dsh-llm-pi-ai'
-
-- id: acp-interactive
-  name: 'dsh-acp-interactive'
-  config:
-    provider: deepseek-official
-    model: deepseek-v4-pro
-```
-
-## 实现了什么
-
-- `initialize`（含 v2/v1 混合协商）、`session/new`（对 `t3-code-provider-test` / `t3-code-provider-probe` 提供零磁盘残留探针会话）、`session/prompt`、`session/cancel`、`session/list`、`session/load`、`session/resume`、`session/close`。
-- 流式文本与 reasoning，按各工具自身展示意图（generic、diff、terminal）生成的工具卡片，subagent 委托卡片，计划，模型生成的会话标题，用量，以及审批请求。
-- Session 配置项：provider/模型 route（通过 `agent.model` 按 step 生效）、reasoning effort、plan mode 和 Harness 权限 preset，均可在运行中的 session 内切换。
-- 逐 session 归属的 MCP：稳定 ACP v1 的 stdio（支持含空格的可执行路径与显式环境变量保留）与 Streamable HTTP server，运行在逐 session 私有的 Cordis root 中，工具名为确定性的 `mcp__<server>__<tool>`；`$DSH_HOME/cordis.patch.yml` 中通过 `- insert:` 挂载的用户级 `@deepseek-ai/dsh-mcp-client` 会在首轮会话创建／恢复前等待就绪、由各 session 与进程内 subagent 自动继承，并在客户端显式传入同名 `serverName` 时按 session 干净遮蔽。
-- 合并精确 agent 的 `ctx.commands` 视图与按其 cwd 发现的用户可调用 skill 的命令目录；包内 profile 挂载 `/permission`、`/plan`、`/compact`、`/goal` 和 `/feedback`。
-- 文字、resource link 与内联图片 prompt，以及通过 ACP form elicitation 的结构化提问。
-
-完整行为——插件契约、认证、各方法语义、配置投影、工具执行，以及各能力面对 token 与 KV cache 的影响——见[行为参考](docs/reference.md)。
-
-## 已知限制
-
-- 未声明 `session/delete`。持久化 Service Definition 尚无跨 backend 的删除方法；transport 直接操作 JSONL 或 SQLite 会绕过持久化所有权与对账。
-- `session/list` 当前返回一个完整页面且省略 `updatedAt`；稳定的元数据 cursor 与低成本最后活动时间观察应由 session-query 能力提供。
-- 音频和 embedded-resource prompt block 会失败，不会静默降级。Prompt 与消息历史已经支持图片，但工具结果图片卡片仍只投影文字。
-- Session cost 只在 Harness 后端提供可靠的累计金额和币种后才会发送；当前不会按 token 价格猜测成本。
-- MCP 仅支持稳定 v1 的 stdio 与 Streamable HTTP 配置，legacy SSE 和 ACP 代理 transport 会被拒绝；Additional directories 仍不在本仓库实现，由独立的 `dsh-additional-directories` DSH 插件项目负责。
-- Terminal 输出在工具完成时发送，尚未增量推送。
-- Subagent 委托作为受管 activation（`delivery: 'parent'`）在父 prompt 的 turn 树内完成结算（通过 `waitForTreeWork` / `drainDescendants` 达到静止、父卡片在 `subagent/end` 前保持 `in_progress`、`dsh-user-questions` 强制 `DELEGATED_CALLER`、子会话按 `origin === 'subagent'` 排除）。continuable 控制工具（`dsh-tool-subagent-control` 中的 `send_message`、`interrupt_agent`、`list_agents`）、`dsh-agent-team` 以及进程外 ACP／Codex／Claude Code backend 均未组合。恢复的会话只重放委托的结算结果卡片，不带子 agent transcript；稳定 ACP 尚无子会话能力，因此卡片以 `_meta.dsh_subagent` 携带子 session id，而不是可跳转的子线程。
-
-## 验证与 ACP Registry
-
-- [CI](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml) 在每次 push 和 pull request 时于 Ubuntu、macOS、Windows 与 Node `22.19`、`24` 上运行：`npm ci`、typecheck、构建与测试、pack dry run，以及 `verify:packed`——它把打包后的 tarball 安装到仓库之外，运行 `--setup`，并驱动真实 launcher 完成 `initialize`、带 session 级 MCP server 的 `session/new` 和 `session/close`。
-- [Registry auth check](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/registry-auth.yml) 把 [`registry/agent.json`](registry/agent.json) 与 [`icon.svg`](icon.svg) 放进 [agentclientprotocol/registry](https://github.com/agentclientprotocol/registry) 的全新 clone，并用该仓库自己的 `build_registry.py --dry-run` 和 `verify_agents.py --auth-check` 对已发布的 npm 包做校验：每日运行、可手动触发（`gh workflow run registry-auth.yml -f version=<x.y.z>`），并在 release 工作流发布版本后由其触发。
-- [Release](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/release.yml) 在 `v*.*.*` tag 上运行，重新验证打 tag 的代码树，通过 npm trusted publishing 发布（普通 CI 不持有发布 token），并把 tarball 和 `SHA256SUMS.txt` 附加到 GitHub Release。
-- Registry 提交：[agentclientprotocol/registry#585](https://github.com/agentclientprotocol/registry/pull/585)。`npm run check:registry` 在本地把条目和图标与 `package.json` 对照校验。
-
-## 开发
+[持续集成](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml) 在 Linux、macOS 和 Windows 上构建测试，并在仓库外安装打包产物。[Registry 认证检查](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/registry-auth.yml) 使用 ACP Registry 的脚本校验[清单](registry/agent.json)、[图标](icon.svg)和已发布 npm 包的认证握手。可在本地运行以下检查。
 
 ```sh
-npm install
-npm test
+npm ci
 npm run typecheck
-npm run build
+npm test
 npm run check:profile
 npm run check:registry
 npm run verify:packed
 ```
 
-本仓库不在运行时依赖 DeepSeek Harness checkout。官方兼容测试门使用只读的官方 checkout：设置 `DSH_HARNESS_ROOT` 或在仓库旁放置 `../deepseek-harness` 后运行 `npm run test:harness`——它按 `config/upstream-baseline.json` 记录的固定 ref 提取官方 ACP spec（不读取 checkout 的工作树状态）到忽略的临时目录，用本仓库 `src/` 执行其中标记为 aligned 的断言，其余官方 spec 逐个记录为附理由的显式分歧，并在固定 ref 新增、移除或重命名 spec 时失败，使变化进入评审而不是被静默跳过。`check:profile` 对账官方候选包、人类命令、必要 provider 和关键 consumer，只报告需要评审的差异，不改写发行组合；`verify:packed` 从 tarball 在仓库外干净安装并启动真实 ACP launcher。`npm run test:all` 串联仓库测试、官方兼容测试和 profile 对账。
+运行 `npm run test:harness` 时，将 `DSH_HARNESS_ROOT` 指向官方仓库的只读副本，默认路径为 `../deepseek-harness`。兼容性测试使用[固定基线](config/upstream-baseline.json)。
 
-已实现范围见[设计说明](docs/design.md)，推荐开发顺序与各阶段验收条件见[后续开发路线图](docs/roadmap.md)，ACP 能力面的完整行为见[行为参考](docs/reference.md)。
-
-## 许可证
-
-[MIT](LICENSE)
+[MIT 许可证](LICENSE)
