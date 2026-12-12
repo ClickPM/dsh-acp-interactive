@@ -1,5 +1,9 @@
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
 import {
@@ -469,5 +473,54 @@ describe('interactive ACP persisted sessions', () => {
     await expect(harness.client.loadSession({ sessionId, cwd, mcpServers: [] }))
       .rejects.toThrow(/unsupported restored tool result content/)
     expect(harness.ctx.agents.get(SessionId(sessionId))).toBeUndefined()
+  })
+
+  it('canonicalizes symlink workspaces through ctx.fs across new, list, load, and resume', async () => {
+    const scratch = await realpath(await mkdtemp(join(tmpdir(), 'dsh-acp-canonical-')))
+    try {
+      const real = join(scratch, 'real')
+      const other = join(scratch, 'other')
+      const link = join(scratch, 'link')
+      await Promise.all([mkdir(real), mkdir(other)])
+      await symlink(real, link)
+
+      harness = await makeHarness([textResponse('ok')])
+      await harness.ctx.plugin(LocalFileSystem, { cwd: real })
+      await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+
+      // Creating with a symlink records the canonical directory in SessionHeader.cwd.
+      const created = await harness.client.newSession({ cwd: link, mcpServers: [] })
+      expect(harness.ctx.agents.get(SessionId(created.sessionId))?.session.header.cwd).toBe(real)
+      await harness.client.closeSession({ sessionId: created.sessionId })
+
+      // A legacy stored session recorded under the symlink and an unrelated workspace session.
+      const legacyId = SessionId('legacy-symlink-session')
+      const otherId = SessionId('other-workspace-session')
+      harness.persisted.set(legacyId, {
+        meta: { version: SESSION_FORMAT_VERSION, id: legacyId, createdAt: 10, cwd: link, isSeeded: false },
+        events: [],
+      })
+      harness.persisted.set(otherId, {
+        meta: { version: SESSION_FORMAT_VERSION, id: otherId, createdAt: 5, cwd: other, isSeeded: false },
+        events: [],
+      })
+
+      // Filtering by either symlink or canonical path returns both canonical and legacy aliases only.
+      const listedByLink = await harness.client.listSessions({ cwd: link })
+      expect(listedByLink.sessions.map(session => session.sessionId)).toEqual([created.sessionId, legacyId])
+      expect(listedByLink.sessions[0]?.cwd).toBe(real)
+      const listedByReal = await harness.client.listSessions({ cwd: real })
+      expect(listedByReal.sessions.map(session => session.sessionId)).toEqual([created.sessionId, legacyId])
+
+      // Load and resume accept symlink/canonical aliases and reject mismatched directories.
+      await harness.client.loadSession({ sessionId: created.sessionId, cwd: link, mcpServers: [] })
+      await harness.client.closeSession({ sessionId: created.sessionId })
+      await harness.client.resumeSession({ sessionId: legacyId, cwd: real, mcpServers: [] })
+      await harness.client.closeSession({ sessionId: legacyId })
+      await expect(harness.client.resumeSession({ sessionId: created.sessionId, cwd: other, mcpServers: [] }))
+        .rejects.toThrow(/cwd does not match/)
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+    }
   })
 })

@@ -57,14 +57,25 @@ import {
   type AssistantStreamFrame,
   type ModelSelection,
 } from '@deepseek-ai/dsh-agent'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage, errorChain, type ContentBlock } from '@deepseek-ai/dsh-llm'
-import { SessionId, type Session, type SessionEvent, type TurnEndReason } from '@deepseek-ai/dsh-session'
+import {
+  buildSessionHeader,
+  checkSessionLog,
+  SessionLogOffset,
+  type Session,
+  type SessionEvent,
+  type SessionId,
+  type TurnEndReason,
+} from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 // Declaration merges for the plugin-owned events and services projected below.
 // `dsh-tool-todo` now owns both the `todo/write` session event and `TodoItem`.
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo'
 import { parseCommand } from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-compaction-basic'
+import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-plan-mode'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-title'
@@ -148,6 +159,7 @@ export const inject = [
   'skills',
   'tools',
   'sessions',
+  'sessionData',
   'sessionPersistence',
   'sessionQuery',
 ]
@@ -309,6 +321,15 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
 
   const assertOpen = (): void => {
     if (closed) throw internalError('the interactive ACP bridge has been disposed')
+  }
+
+  /**
+   * Canonicalize a workspace directory through the execution-world filesystem when mounted,
+   * matching `SessionHeader.cwd` so working-directory records compare lexically.
+   */
+  const canonicalCwd = async (dir: string, signal: AbortSignal): Promise<string> => {
+    const fs = ctx.get('fs')
+    return fs === undefined ? dir : fs.processPath(await fs.resolve(dir, { signal }))
   }
 
   const requireSession = (sessionId: SessionId): SessionRecord => {
@@ -758,8 +779,9 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     assertOpen()
     signal.throwIfAborted()
     validateRestoredSessionParams(params)
-    const mcpConfigs = validateMcpServers(params.mcpServers ?? [], params.cwd)
-    const sessionId = SessionId(params.sessionId)
+    const cwd = await canonicalCwd(params.cwd, signal)
+    const mcpConfigs = validateMcpServers(params.mcpServers ?? [], cwd)
+    const sessionId = brandString<SessionId>(params.sessionId)
     if (sessions.has(sessionId) || startingSessions.has(sessionId)) {
       throw invalidParams(`session is already active in this ACP connection: ${sessionId}`)
     }
@@ -780,7 +802,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       if (snapshot.session.cwd === undefined) {
         throw invalidParams(`session has no recorded cwd: ${sessionId}`)
       }
-      if (snapshot.session.cwd !== params.cwd) {
+      if (snapshot.session.cwd !== cwd && await canonicalCwd(snapshot.session.cwd, signal) !== cwd) {
         throw invalidParams(`cwd does not match session ${sessionId}: expected ${snapshot.session.cwd}`)
       }
       // A child's log is the parent's tool execution, not an editor thread.
@@ -801,7 +823,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
         operationSignal.throwIfAborted()
         throw internalError('connection closed during session restore')
       }
-      const record = makeRecord(handle, params.cwd, mcpConfigs)
+      const record = makeRecord(handle, cwd, mcpConfigs)
       sessions.set(sessionId, record)
       return { record, events: snapshot.events }
     } catch (error: unknown) {
@@ -1099,16 +1121,21 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       async newSession(params: NewSessionRequest, signal: AbortSignal): Promise<NewSessionResponse> {
         assertOpen()
         validateSessionParams(params)
-        const mcpConfigs = validateMcpServers(params.mcpServers, params.cwd)
+        const cwd = await canonicalCwd(params.cwd, signal)
+        const mcpConfigs = validateMcpServers(params.mcpServers, cwd)
         await waitForCredentialsReady(ctx, signal)
         await assertSessionCredential(ctx, config, signal)
         signal.throwIfAborted()
-        const sessionId = SessionId(randomUUID())
+        const sessionId = brandString<SessionId>(randomUUID())
         const isProbe = (clientName === 't3-code-provider-test' || clientName === 't3-code-provider-probe')
           && mcpConfigs.length === 0
         let record: SessionRecord
         if (isProbe) {
-          record = makeProbeRecord(ctx.sessions.prepare(sessionId, { meta: { cwd: params.cwd } }), params.cwd, mcpConfigs)
+          const probeData = new ArraySessionData(
+            checkSessionLog(sessionId, buildSessionHeader(sessionId, { cwd }), [], SessionLogOffset(0), 'snapshot'),
+            ctx.sessionData,
+          )
+          record = makeProbeRecord(ctx.sessions.prepare(probeData, { mode: 'create' }), cwd, mcpConfigs)
         } else {
           const settled = Promise.withResolvers<void>()
           const start: StartOperation = {
@@ -1124,7 +1151,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
               await startupGate.wait(operationSignal)
               handle = await agents.create({
                 sessionId,
-                meta: { cwd: params.cwd },
+                meta: { cwd },
                 agentOptions: agentOptions(config),
                 signal: operationSignal,
                 setup: installSessionSetup(mcpConfigs, operationSignal),
@@ -1139,7 +1166,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
               operationSignal.throwIfAborted()
               throw internalError('connection closed during session/new')
             }
-            record = makeRecord(handle, params.cwd, mcpConfigs)
+            record = makeRecord(handle, cwd, mcpConfigs)
           } finally {
             /* v8 ignore next -- this exact operation owns the map entry until its finally block. */
             if (startingSessions.get(sessionId) === start) startingSessions.delete(sessionId)
@@ -1169,10 +1196,18 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
         if (params.cwd !== undefined && params.cwd !== null && !isAbsolute(params.cwd)) {
           throw invalidParams(`cwd must be an absolute path: ${params.cwd}`)
         }
-        const records = (await ctx.sessionQuery.listSessions(signal))
-          .filter(record => record.header.cwd !== undefined
-            && !isDelegatedSession(record.header)
-            && (params.cwd === undefined || params.cwd === null || record.header.cwd === params.cwd))
+        const filterCwd = params.cwd === undefined || params.cwd === null
+          ? undefined
+          : await canonicalCwd(params.cwd, signal)
+        const listed = (await ctx.sessionQuery.listSessions(signal))
+          .filter(record => record.header.cwd !== undefined && !isDelegatedSession(record.header))
+        const records = filterCwd === undefined
+          ? listed
+          : (await Promise.all(listed.map(async (record) => {
+            const recordedCwd = record.header.cwd as string
+            if (recordedCwd === filterCwd) return record
+            return await canonicalCwd(recordedCwd, signal) === filterCwd ? record : undefined
+          }))).filter((record): record is NonNullable<typeof record> => record !== undefined)
         const titleResults = await ctx.sessionQuery.readTitleSnapshots(records.map(record => record.header.id))
         signal.throwIfAborted()
         const titles = new Map(titleResults.flatMap((result) => {
@@ -1224,7 +1259,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       async closeSession(params: CloseSessionRequest, signal: AbortSignal): Promise<CloseSessionResponse> {
         assertOpen()
         signal.throwIfAborted()
-        const sessionId = SessionId(params.sessionId)
+        const sessionId = brandString<SessionId>(params.sessionId)
         const starting = startingSessions.get(sessionId)
         if (starting !== undefined) {
           starting.controller.abort(new Error('ACP session closed during restore'))
@@ -1247,7 +1282,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       ): Promise<SetSessionConfigOptionResponse> {
         assertOpen()
         signal.throwIfAborted()
-        const record = requireSession(SessionId(params.sessionId))
+        const record = requireSession(brandString<SessionId>(params.sessionId))
         return serializeConfig(record, async () => {
           signal.throwIfAborted()
           /* v8 ignore next -- a close racing after requireSession is a defensive cross-request guard. */
@@ -1339,7 +1374,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       async setSessionMode(params: SetSessionModeRequest, signal: AbortSignal): Promise<SetSessionModeResponse> {
         assertOpen()
         signal.throwIfAborted()
-        const record = requireSession(SessionId(params.sessionId))
+        const record = requireSession(brandString<SessionId>(params.sessionId))
         const planMode = planModeDirectory(ctx)
         if (planMode === undefined) throw invalidParams('session modes are unavailable')
         if (params.modeId !== DEFAULT_MODE_ID && params.modeId !== PLAN_MODE_ID) {
@@ -1356,7 +1391,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       async prompt(params: PromptRequest, signal: AbortSignal): Promise<PromptResponse> {
         assertOpen()
         signal.throwIfAborted()
-        const record = requireSession(SessionId(params.sessionId))
+        const record = requireSession(brandString<SessionId>(params.sessionId))
         if (record.configuring > 0) throw invalidParams('a session configuration change is in flight')
         if (record.inflight !== undefined) throw invalidParams('a prompt is already in flight for this session')
         const admissionDone = Promise.withResolvers<void>()
@@ -1496,7 +1531,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       },
 
       async cancel(params: CancelNotification): Promise<void> {
-        const record = sessions.get(SessionId(params.sessionId))
+        const record = sessions.get(brandString<SessionId>(params.sessionId))
         if (record === undefined) return
         const inflight = record.inflight
         if (inflight?.kind === 'admission' || inflight?.kind === 'command') {
@@ -1886,7 +1921,7 @@ function responseSessionId(message: AnyMessage): SessionId | undefined {
   /* v8 ignore next 2 -- outbound SDK responses are generated from typed handlers; this is a defensive observer parser. */
   if (!('result' in message) || typeof message.result !== 'object' || message.result === null
     || !('sessionId' in message.result) || typeof message.result.sessionId !== 'string') return undefined
-  return SessionId(message.result.sessionId)
+  return brandString<SessionId>(message.result.sessionId)
 }
 
 function invalidParams(detail: string): RequestError {

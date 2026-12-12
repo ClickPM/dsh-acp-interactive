@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PROTOCOL_VERSION, type SessionNotification } from '@agentclientprotocol/sdk'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, checkSessionLog, SessionId, SessionLogOffset, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session } from '@deepseek-ai/dsh-session-store'
 import SubagentRuntime, { SubagentRunId, type SubagentRunEndInfo, type SubagentRunInfo } from '@deepseek-ai/dsh-subagent'
 import * as forkProvider from '@deepseek-ai/dsh-subagent-fork-in-process'
 import * as spawnProvider from '@deepseek-ai/dsh-subagent-spawn-in-process'
@@ -57,7 +59,10 @@ function delegatedPrompt(options: GenerateOptions): string {
 }
 
 function messageText(message: GenerateOptions['messages'][number]): string {
-  return message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+  const raw = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+  return message.role === 'user' && message.source?.kind === 'agent-message'
+    ? raw.replace(/^Agent \S+ sent a message: /u, '')
+    : raw
 }
 
 /** Deterministic route for concurrent parent + async child activations on MockAdapter. */
@@ -71,7 +76,11 @@ function routeTurns(
   const entry: ScriptEntry = (options) => {
     const conversational = options.messages.filter(candidate => (
       candidate.role === 'tool'
-      || (candidate.role === 'user' && (candidate.source?.kind === 'user' || candidate.source?.kind === 'subagent-settled'))
+      || (candidate.role === 'user' && (
+        candidate.source?.kind === 'user'
+        || candidate.source?.kind === 'agent-message'
+        || candidate.source?.kind === 'subagent-settled'
+      ))
     ))
     const last = conversational.at(-1)
     const lastText = last === undefined ? '' : messageText(last)
@@ -309,7 +318,14 @@ describe('interactive ACP subagent projection', () => {
     })
 
     // A malformed child event is contained while the child is still linked.
-    harness.ctx.emit('session/event', Session.create(child.id), {
+    const makeDetachedChild = () => Session.fromData(
+      new ArraySessionData(
+        checkSessionLog(child.id, buildSessionHeader(child.id), [], SessionLogOffset(0), 'snapshot'),
+        harness!.ctx.sessionData,
+      ),
+      { mode: 'create' },
+    )
+    harness.ctx.emit('session/event', makeDetachedChild(), {
       type: 'tool/result', seq: SessionSeq(98), time: 1, surfaceOp: 'append',
       data: { turn: 1, step: 1, message: null as never },
     })
@@ -329,7 +345,7 @@ describe('interactive ACP subagent projection', () => {
     expect(meta(settled)).toMatchObject({ stop_reason: 'aborted' })
 
     const before = harness.updates.length
-    harness.ctx.emit('session/event', Session.create(child.id), {
+    harness.ctx.emit('session/event', makeDetachedChild(), {
       type: 'tool/call', seq: SessionSeq(99), time: 1,
       data: { turn: 1, step: 1, callId: ToolCallId('late'), name: 'echo', arguments: '{}' },
     })

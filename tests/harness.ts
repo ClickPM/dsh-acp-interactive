@@ -374,6 +374,7 @@ export async function makeHarness(
   ctx.provide('workingDirectory', {
     defaultDirectory: process.cwd(),
     get: cwdOf,
+    host: () => undefined,
     ensure: (agent: Agent, signal?: AbortSignal) => {
       signal?.throwIfAborted()
       return Promise.resolve(cwdOf(agent.session))
@@ -391,7 +392,7 @@ export async function makeHarness(
   await ctx.plugin(CommandRuntime)
   await ctx.plugin(SkillRegistry)
   await ctx.plugin(toolSkill)
-  const loopFiber = await ctx.plugin(AgentLoop, { agents: [] })
+  const loopFiber = await ctx.plugin(AgentLoop, {})
   const adapter = new MockAdapter(script)
   ctx.llm.registerAdapter(providers, adapter)
 

@@ -62,6 +62,8 @@ describe('ACP MCP configuration mapping', () => {
       failOnStartupError: true,
       maxInstructionBytes: 32_768,
       reconnect: { enabled: true, initialDelayMs: 500, maxDelayMs: 30_000, maxAttempts: 10 },
+      toolLoading: 'eager',
+      catalogDescriptionMaxLength: 160,
     }])
     expect(Object.getPrototypeOf((mapped[0] as { env: unknown }).env)).toBeNull()
   })
@@ -82,6 +84,8 @@ describe('ACP MCP configuration mapping', () => {
       failOnStartupError: true,
       maxInstructionBytes: 32_768,
       reconnect: { enabled: true, initialDelayMs: 500, maxDelayMs: 30_000, maxAttempts: 10 },
+      toolLoading: 'eager',
+      catalogDescriptionMaxLength: 160,
     }])
     expect(Object.getPrototypeOf((httpMapped[0] as { headers: unknown }).headers)).toBeNull()
     expect(() => mapMcpServers([{
@@ -233,8 +237,8 @@ describe('session-scoped MCP lifecycle', () => {
       ])],
     })
     const agent = harness.ctx.agents.get(SessionId(created.sessionId))!
-    expect(harness.ctx.tools.schemas(agent).map(tool => tool.name)).toContain('mcp__fixture__echo')
-    expect(harness.ctx.tools.schemas().map(tool => tool.name)).not.toContain('mcp__fixture__echo')
+    expect(harness.ctx.tools.getAll(agent).map(tool => tool.name)).toContain('mcp__fixture__echo')
+    expect(harness.ctx.tools.getAll().map(tool => tool.name)).not.toContain('mcp__fixture__echo')
 
     await harness.client.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text: 'use MCP' }] })
     expect(harness.updates).toContainEqual(expect.objectContaining({
@@ -257,7 +261,7 @@ describe('session-scoped MCP lifecycle', () => {
     expect(pid).toBeGreaterThan(0)
 
     await harness.client.closeSession({ sessionId: created.sessionId })
-    expect(harness.ctx.tools.schemas(agent).map(tool => tool.name)).not.toContain('mcp__fixture__echo')
+    expect(harness.ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('mcp__fixture__echo')
     await vi.waitFor(() => { expect(() => process.kill(pid, 0)).toThrow() })
   })
 
@@ -277,7 +281,7 @@ describe('session-scoped MCP lifecycle', () => {
     expect(JSON.stringify(results.filter(item => item.sessionId === b.sessionId))).toContain('B:hello')
     await harness.client.closeSession({ sessionId: a.sessionId })
     const agentB = harness.ctx.agents.get(SessionId(b.sessionId))!
-    expect(harness.ctx.tools.schemas(agentB).map(tool => tool.name)).toContain('mcp__same__echo')
+    expect(harness.ctx.tools.getAll(agentB).map(tool => tool.name)).toContain('mcp__same__echo')
   })
 
   it('rolls back all started servers on invalid config, spawn failure, or discovery failure', async () => {
@@ -310,7 +314,7 @@ describe('session-scoped MCP lifecycle', () => {
     await expect(harness.client.newSession({
       cwd: process.cwd(), mcpServers: [stdio('first'), { ...stdio('broken'), args: [badServer] }],
     })).rejects.toThrow(/initial connection or tool discovery failed/)
-    expect(harness.ctx.tools.schemas().some(tool => tool.name.startsWith('mcp__'))).toBe(false)
+    expect(harness.ctx.tools.getAll().some(tool => tool.name.startsWith('mcp__'))).toBe(false)
     expect(harness.ctx.agents.list()).toEqual([])
   })
 
@@ -329,7 +333,7 @@ describe('session-scoped MCP lifecycle', () => {
     const started = await readFile(lifecycle, 'utf8')
     const pid = Number(/started:(\d+)/.exec(started)?.[1])
     expect(harness.ctx.agents.list()).toEqual([])
-    expect(harness.ctx.tools.schemas().some(tool => tool.name.startsWith('mcp__response__'))).toBe(false)
+    expect(harness.ctx.tools.getAll().some(tool => tool.name.startsWith('mcp__response__'))).toBe(false)
     await vi.waitFor(() => { expect(() => process.kill(pid, 0)).toThrow() })
   })
 
@@ -375,13 +379,13 @@ describe('session-scoped MCP lifecycle', () => {
 
     await harness.client.loadSession({ sessionId: created.sessionId, cwd: process.cwd(), mcpServers: [stdio('loaded')] })
     let restored = harness.ctx.agents.get(SessionId(created.sessionId))!
-    expect(harness.ctx.tools.schemas(restored).map(tool => tool.name)).toContain('mcp__loaded__echo')
-    expect(harness.ctx.tools.schemas(restored).map(tool => tool.name)).not.toContain('mcp__old__echo')
+    expect(harness.ctx.tools.getAll(restored).map(tool => tool.name)).toContain('mcp__loaded__echo')
+    expect(harness.ctx.tools.getAll(restored).map(tool => tool.name)).not.toContain('mcp__old__echo')
     await harness.client.closeSession({ sessionId: created.sessionId })
 
     await harness.client.resumeSession({ sessionId: created.sessionId, cwd: process.cwd(), mcpServers: [] })
     restored = harness.ctx.agents.get(SessionId(created.sessionId))!
-    expect(harness.ctx.tools.schemas(restored).some(tool => tool.name.startsWith('mcp__'))).toBe(false)
+    expect(harness.ctx.tools.getAll(restored).some(tool => tool.name.startsWith('mcp__'))).toBe(false)
     await harness.client.closeSession({ sessionId: created.sessionId })
     await expect(harness.client.resumeSession({
       sessionId: created.sessionId, cwd: process.cwd(),
@@ -397,7 +401,7 @@ describe('session-scoped MCP lifecycle', () => {
       sessionId: created.sessionId, cwd: process.cwd(), mcpServers: [stdio('resume-response')],
     })).rejects.toThrow(/session resume failed/)
     expect(harness.ctx.agents.get(SessionId(created.sessionId))).toBeUndefined()
-    expect(harness.ctx.tools.schemas().some(tool => tool.name.startsWith('mcp__resume-response__'))).toBe(false)
+    expect(harness.ctx.tools.getAll().some(tool => tool.name.startsWith('mcp__resume-response__'))).toBe(false)
   })
 
   it('cancels a running MCP call, removes its tools, and emits no late update', async () => {
@@ -417,14 +421,14 @@ describe('session-scoped MCP lifecycle', () => {
     await harness.client.cancel({ sessionId: created.sessionId })
     await expect(prompting).resolves.toEqual({ stopReason: 'cancelled' })
     const agent = harness.ctx.agents.get(SessionId(created.sessionId))!
-    await vi.waitFor(() => { expect(harness!.ctx.tools.schemas(agent).map(tool => tool.name)).not.toContain('mcp__slow__wait') })
+    await vi.waitFor(() => { expect(harness!.ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('mcp__slow__wait') })
     const settledUpdates = harness.updates.length
     await new Promise(resolveWait => setTimeout(resolveWait, 100))
     expect(harness.updates).toHaveLength(settledUpdates)
     expect(harness.updates.slice(before).some(item => item.update.sessionUpdate === 'tool_call_update'
       && item.update.toolCallId === 'slow-call' && JSON.stringify(item.update).includes('late result'))).toBe(false)
     const siblingAgent = harness.ctx.agents.get(SessionId(sibling.sessionId))!
-    expect(harness.ctx.tools.schemas(siblingAgent).map(tool => tool.name)).toContain('mcp__slow__echo')
+    expect(harness.ctx.tools.getAll(siblingAgent).map(tool => tool.name)).toContain('mcp__slow__echo')
   })
 
   it('closes a running MCP call without any post-close tool update', async () => {
@@ -456,10 +460,10 @@ describe('session-scoped MCP lifecycle', () => {
     const agent = harness.ctx.agents.get(SessionId(created.sessionId))!
     const started = await readFile(lifecycle, 'utf8')
     const pid = Number(/started:(\d+)/.exec(started)?.[1])
-    expect(harness.ctx.tools.schemas(agent).map(tool => tool.name)).toContain('mcp__connection__echo')
+    expect(harness.ctx.tools.getAll(agent).map(tool => tool.name)).toContain('mcp__connection__echo')
     await harness.closeClientTransport()
     await vi.waitFor(() => { expect(harness!.ctx.agents.list()).toEqual([]) })
-    expect(harness.ctx.tools.schemas(agent).map(tool => tool.name)).not.toContain('mcp__connection__echo')
+    expect(harness.ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('mcp__connection__echo')
     await vi.waitFor(() => { expect(() => process.kill(pid, 0)).toThrow() })
   })
 
@@ -489,7 +493,7 @@ describe('session-scoped MCP lifecycle', () => {
     await expect(harness.client.closeSession({ sessionId: created.sessionId })).resolves.toEqual({})
     await expect(restoring).rejects.toThrow()
     expect(harness.ctx.agents.get(SessionId(created.sessionId))).toBeUndefined()
-    expect(harness.ctx.tools.schemas().some(tool => tool.name.startsWith('mcp__restoring__'))).toBe(false)
+    expect(harness.ctx.tools.getAll().some(tool => tool.name.startsWith('mcp__restoring__'))).toBe(false)
   })
 
   it('plugin teardown aborts an in-progress creation and leaves no scoped MCP state', async () => {
@@ -508,7 +512,7 @@ describe('session-scoped MCP lifecycle', () => {
     await expect(creating).rejects.toThrow()
     await disposing
     await vi.waitFor(() => { expect(harness!.ctx.agents.list()).toEqual([]) })
-    expect(harness.ctx.tools.schemas().some(tool => tool.name.startsWith('mcp__'))).toBe(false)
+    expect(harness.ctx.tools.getAll().some(tool => tool.name.startsWith('mcp__'))).toBe(false)
   })
 
   it('inherits root-level MCP tools while shadowing same-name session overrides dynamically', async () => {
@@ -548,7 +552,7 @@ describe('session-scoped MCP lifecycle', () => {
     // Session A passes no MCP servers and inherits global root MCP tools & instructions.
     const inherited = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
     const inheritedAgent = harness.ctx.agents.get(SessionId(inherited.sessionId))!
-    expect(harness.ctx.tools.schemas(inheritedAgent).map(tool => tool.name)).toEqual(expect.arrayContaining([
+    expect(harness.ctx.tools.getAll(inheritedAgent).map(tool => tool.name)).toEqual(expect.arrayContaining([
       'mcp__shared__ping',
       'mcp__shared__global_only',
     ]))
@@ -571,7 +575,7 @@ describe('session-scoped MCP lifecycle', () => {
       mcpServers: [stdio('shared', [{ name: 'MCP_SESSION_MARKER', value: 'override' }])],
     })
     const overriddenAgent = harness.ctx.agents.get(SessionId(overridden.sessionId))!
-    const overriddenNames = harness.ctx.tools.schemas(overriddenAgent).map(tool => tool.name)
+    const overriddenNames = harness.ctx.tools.getAll(overriddenAgent).map(tool => tool.name)
     expect(overriddenNames).toContain('mcp__shared__echo')
     expect(overriddenNames).not.toContain('mcp__shared__global_only')
     expect(overriddenNames).not.toContain('mcp__shared__ping')
@@ -603,9 +607,9 @@ describe('session-scoped MCP lifecycle', () => {
       output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'other' }] },
       execute: () => Promise.resolve('other'),
     }))
-    expect(harness.ctx.tools.schemas(overriddenAgent).map(tool => tool.name)).not.toContain('mcp__shared__late_global')
-    expect(harness.ctx.tools.schemas(overriddenAgent).map(tool => tool.name)).toContain('mcp__other__tool')
-    expect(harness.ctx.tools.schemas(inheritedAgent).map(tool => tool.name)).toContain('mcp__shared__late_global')
+    expect(harness.ctx.tools.getAll(overriddenAgent).map(tool => tool.name)).not.toContain('mcp__shared__late_global')
+    expect(harness.ctx.tools.getAll(overriddenAgent).map(tool => tool.name)).toContain('mcp__other__tool')
+    expect(harness.ctx.tools.getAll(inheritedAgent).map(tool => tool.name)).toContain('mcp__shared__late_global')
     unregisterOther()
     unregisterLate()
 
@@ -636,8 +640,8 @@ describe('session-scoped MCP lifecycle', () => {
       mcpServers: [stdio('distinct')],
     })
     const distinctAgent = harness.ctx.agents.get(SessionId(nonColliding.sessionId))!
-    expect(harness.ctx.tools.schemas(distinctAgent).map(tool => tool.name)).toContain('mcp__shared__ping')
-    expect(harness.ctx.tools.schemas(distinctAgent).map(tool => tool.name)).toContain('mcp__distinct__echo')
+    expect(harness.ctx.tools.getAll(distinctAgent).map(tool => tool.name)).toContain('mcp__shared__ping')
+    expect(harness.ctx.tools.getAll(distinctAgent).map(tool => tool.name)).toContain('mcp__distinct__echo')
     const unregisterDistinctGlobal = harness.ctx.tools.register(defineTool({
       name: 'mcp__distinct__late',
       description: 'Late distinct global tool',
@@ -645,9 +649,9 @@ describe('session-scoped MCP lifecycle', () => {
       output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'late' }] },
       execute: () => Promise.resolve('late'),
     }))
-    expect(harness.ctx.tools.schemas(distinctAgent).map(tool => tool.name)).not.toContain('mcp__distinct__late')
+    expect(harness.ctx.tools.getAll(distinctAgent).map(tool => tool.name)).not.toContain('mcp__distinct__late')
     unregisterDistinctGlobal()
-    expect(harness.ctx.tools.schemas(distinctAgent).map(tool => tool.name)).toContain('mcp__distinct__echo')
+    expect(harness.ctx.tools.getAll(distinctAgent).map(tool => tool.name)).toContain('mcp__distinct__echo')
 
     await harness.client.closeSession({ sessionId: overridden.sessionId })
     await harness.client.closeSession({ sessionId: nonColliding.sessionId })
@@ -759,7 +763,7 @@ describe('session-scoped MCP lifecycle', () => {
       ],
     })
     const agentA = harness.ctx.agents.get(SessionId(sessionA.sessionId))!
-    const schemaNames = harness.ctx.tools.schemas(agentA).map(tool => tool.name)
+    const schemaNames = harness.ctx.tools.getAll(agentA).map(tool => tool.name)
     const lossyName = schemaNames.find(name => name.startsWith('mcp__t3-code__v2_search_docs_'))!
     expect(lossyName).toBeDefined()
 

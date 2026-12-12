@@ -2,6 +2,21 @@
 
 [dsh-acp-interactive](README.zh.md) 的版本说明。English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2.0.1
+
+`2.0.1` 将组合的 DeepSeek Harness 基线从 `0.2.2-rc.5` 升级至 `0.3.0-rc.1`（同步升级 Cordis `4.2.0` 与 Schemastery `3.20.0`），并同步更新内置 **DSH Clawd** 主题以适配 T3 Code `0.1.16` 的模型选择器 DOM 变更。公布的 ACP 能力面继续保持 `@agentclientprotocol/sdk` `1.4.0`。
+
+- **DeepSeek Harness `0.3.0-rc.1` 组合与运行时适配**：
+  - 跟进 `dsh-session` 拆分，将运行时切换至 `@deepseek-ai/dsh-session-store` + `@deepseek-ai/dsh-session-data-persisted`，并通过内存态 `ArraySessionData` 传入 `ctx.sessions.prepare(data, { mode: 'create' })`，保持 T3 无 MCP 探针零落盘。
+  - 以可组合工具注册表 `@deepseek-ai/dsh-tool-registry-native` 替换已删除的 `@deepseek-ai/dsh-tool-executor-native`，并将 `src/mcp.ts` 从 `tools.definitions()` 迁移至 `tools.getAll()`。
+  - 新增组合 `@deepseek-ai/dsh-deepseek-auth`（上游 DeepSeek 官方 API provider 显示名更新为 `DeepSeek API`）与 `@deepseek-ai/dsh-working-directory-context`（`working-directory:current`）；移除已废弃的 `agent-loop` `agents: []` 配置与 `tool-fs` `applyPatch: false` 覆盖（默认启用 `apply_patch`）；按上游契约通过 `ctx.get('fs')` 规范化 `SessionHeader.cwd`，并在 `list`/`load`/`resume` 中兼容符号链接别名。
+  - 更新 `config/editor-profile.json`（`64` 个组合插件、`7` 项已评审能力），并将 `config/upstream-baseline.json` 固定基线推进至 `dsh-v0.3.0-rc.1`。
+- **内置 DSH Clawd 主题适配 T3 Code `0.1.16`**（同步自 [SunkenInTime/t3-themes#273](https://github.com/SunkenInTime/t3-themes/pull/273)）：
+  - 修复 T3 `0.1.16` 在 `[data-model-picker-sidebar]` 内新增「添加 Provider（`+`）」容器后导致的顶部横向图标栏塌陷：将侧栏改为横向排列，固定右侧 `38×38px` `+` 按钮槽位与细分割线，并将收藏星标分隔线改为竖向细线。
+  - 修正外层弹窗选择器以适配 T3 `0.1.16` 的 `[data-slot="popover-viewport"]` 包裹层并改为 `width: 100%` 消除溢出，同时保持独立模型选择器不受影响，保留仅匹配 `dsh-acp-interactive` 的鲸鱼图标作用域。
+
+**升级提示**　安装 `deepseekharness-acp-interactive@2.0.1` 后重启代理。若在 T3 Code `0.1.16` 使用 **DSH Clawd** 主题，请在 **Settings → Themes** 重新导入新版 `dsh-clawd.json`。详见 [Upstream 0.3.0-rc.1 Baseline Agent Note](docs/agent-notes/2026-12-12-upstream-0.3.0-rc.1-baseline.md)。
+
 ## 2.0.0
 
 **DeepSeek Harness · T3 Code 特别适配版**。T3 Code 成为首要客户端。npm 包名、启动命令、数据目录和 ACP v1 兼容性保持不变。继续使用 DeepSeek Harness `0.2.2-rc.5` 和 ACP SDK `1.4.0`。

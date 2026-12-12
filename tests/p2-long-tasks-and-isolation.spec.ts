@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { PROTOCOL_VERSION, type SessionNotification } from '@agentclientprotocol/sdk'
 import { ToolCallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import * as commandCompact from '@deepseek-ai/dsh-command-compact'
@@ -79,7 +79,7 @@ describe('P2 usage projection helper', () => {
     const warnings: string[] = []
     const ctx = new Context()
     ctx.logger.warn = (message: string) => { warnings.push(message) }
-    const session = Session.create(SessionId('usage-unit'))
+    const session = { id: SessionId('usage-unit') } as Session
 
     // No tokenMeter mounted -> no fabricated usage update.
     expect(projectCompactionUsage(ctx, session, state)).toEqual([])

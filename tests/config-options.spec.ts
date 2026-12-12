@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ReasoningEffortId, type LlmProviderInfo, type LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import {
   decodeModelValue,
   decodeReasoningValue,
@@ -56,7 +56,7 @@ function fixture(options: {
     logger: { warn: (message: string) => { warnings.push(message) } },
     get: (name: string) => name === 'permissionPresets' ? permission : undefined,
   } as unknown as Context
-  const session = Session.create(SessionId('config-options'))
+  const session = { id: SessionId('config-options') } as Session
   return { ctx, agent: { session } as Agent, warnings }
 }
 

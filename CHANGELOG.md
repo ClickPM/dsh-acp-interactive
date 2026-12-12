@@ -2,6 +2,21 @@
 
 Release notes for [dsh-acp-interactive](README.md). 中文版见 [CHANGELOG.zh.md](CHANGELOG.zh.md).
 
+## 2.0.1
+
+Version `2.0.1` upgrades the composed DeepSeek Harness baseline from `0.2.2-rc.5` to `0.3.0-rc.1` (with Cordis `4.2.0` and Schemastery `3.20.0`) and updates the bundled **DSH Clawd** theme for the T3 Code `0.1.16` model picker DOM changes. The advertised ACP surface stays on `@agentclientprotocol/sdk` `1.4.0`.
+
+- **DeepSeek Harness `0.3.0-rc.1` composition & runtime alignment**:
+  - Migrated from the split `@deepseek-ai/dsh-session` runtime to `@deepseek-ai/dsh-session-store` + `@deepseek-ai/dsh-session-data-persisted`, keeping zero-disk-residue T3 probe sessions via in-memory `ArraySessionData` passed to `ctx.sessions.prepare(data, { mode: 'create' })`.
+  - Replaced the deleted `@deepseek-ai/dsh-tool-executor-native` with composable `@deepseek-ai/dsh-tool-registry-native` and migrated `src/mcp.ts` from `tools.definitions()` to `tools.getAll()`.
+  - Composed `@deepseek-ai/dsh-deepseek-auth` (for DeepSeek API auth; upstream provider display name updated to `DeepSeek API`) and `@deepseek-ai/dsh-working-directory-context` (`working-directory:current`), removed deprecated `agent-loop` `agents: []` config and the `tool-fs` `applyPatch: false` override (`apply_patch` now enabled by default), and canonicalized `SessionHeader.cwd` via `ctx.get('fs')` while retaining symlink compatibility across `list`/`load`/`resume`.
+  - Updated `config/editor-profile.json` (`64` composed plugins, `7` reviewed capabilities) and pinned `config/upstream-baseline.json` to `dsh-v0.3.0-rc.1`.
+- **Bundled DSH Clawd theme fix for T3 Code `0.1.16`** (synced from [SunkenInTime/t3-themes#273](https://github.com/SunkenInTime/t3-themes/pull/273)):
+  - Restored the horizontal provider icon rail in `[data-model-picker-sidebar]` after T3 `0.1.16` added the `+` Add provider wrapper, pinning the `+` button cleanly on the right with a hairline divider and converting the Favorites divider to a vertical hairline.
+  - Updated the popover wrapper selector for T3 `0.1.16`'s `[data-slot="popover-viewport"]` with `width: 100%` to prevent inner overflow while keeping standalone model pickers unaffected and preserving the `dsh-acp-interactive`-only whale icon scope.
+
+**Upgrade** by installing `deepseekharness-acp-interactive@2.0.1` and restarting the agent. If you use **DSH Clawd** on T3 Code `0.1.16`, re-import the updated `dsh-clawd.json` under **Settings → Themes**. See the [Upstream 0.3.0-rc.1 Baseline Agent Note](docs/agent-notes/2026-12-12-upstream-0.3.0-rc.1-baseline.md).
+
 ## 2.0.0
 
 **DeepSeek Harness for T3 Code** makes T3 the primary client. The npm package name, executable, data directories, and ACP v1 support stay the same. This release retains DeepSeek Harness `0.2.2-rc.5` and ACP SDK `1.4.0`.

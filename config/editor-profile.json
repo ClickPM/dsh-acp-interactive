@@ -19,6 +19,7 @@
     "@deepseek-ai/dsh-commands",
     "@deepseek-ai/dsh-compaction-basic",
     "@deepseek-ai/dsh-credentials-local",
+    "@deepseek-ai/dsh-deepseek-auth",
     "@deepseek-ai/dsh-fs-observation-policy",
     "@deepseek-ai/dsh-fs-sandbox",
     "@deepseek-ai/dsh-goal",
@@ -33,11 +34,12 @@
     "@deepseek-ai/dsh-pwsh-sandbox",
     "@deepseek-ai/dsh-sandbox-local",
     "@deepseek-ai/dsh-sandbox-policy",
-    "@deepseek-ai/dsh-session",
     "@deepseek-ai/dsh-session-checkpoint-policy",
+    "@deepseek-ai/dsh-session-data-persisted",
     "@deepseek-ai/dsh-session-persistence-jsonl",
     "@deepseek-ai/dsh-session-projection",
     "@deepseek-ai/dsh-session-query-sqlite",
+    "@deepseek-ai/dsh-session-store",
     "@deepseek-ai/dsh-session-title",
     "@deepseek-ai/dsh-session-title-first-prompt-llm",
     "@deepseek-ai/dsh-shell-env",
@@ -52,12 +54,12 @@
     "@deepseek-ai/dsh-tool-ask-user",
     "@deepseek-ai/dsh-tool-bash",
     "@deepseek-ai/dsh-tool-call-timeout-policy",
-    "@deepseek-ai/dsh-tool-executor-native",
     "@deepseek-ai/dsh-tool-fs",
     "@deepseek-ai/dsh-tool-fs-search",
     "@deepseek-ai/dsh-tool-goal",
     "@deepseek-ai/dsh-tool-jobs",
     "@deepseek-ai/dsh-tool-pwsh",
+    "@deepseek-ai/dsh-tool-registry-native",
     "@deepseek-ai/dsh-tool-skill",
     "@deepseek-ai/dsh-tool-subagent",
     "@deepseek-ai/dsh-tool-todo",
@@ -68,7 +70,8 @@
     "@deepseek-ai/dsh-web",
     "@deepseek-ai/dsh-web-fetch-http",
     "@deepseek-ai/dsh-web-search-deepseek",
-    "@deepseek-ai/dsh-working-directory"
+    "@deepseek-ai/dsh-working-directory",
+    "@deepseek-ai/dsh-working-directory-context"
   ],
   "selections": [
     {
@@ -85,21 +88,23 @@
     {
       "id": "filesystem-search",
       "decision": "selected",
-      "reason": "Packaged ripgrep provides cwd-scoped glob and grep via dsh-working-directory without an external account; the tool owns presentation metadata and cooperatively observes cancellation.",
+      "reason": "Packaged ripgrep provides cwd-scoped glob and grep via dsh-working-directory and dsh-working-directory-context without an external account; the tool owns presentation metadata and cooperatively observes cancellation.",
       "requiredPackages": [
         "@deepseek-ai/dsh-tool-fs-search",
         "@deepseek-ai/dsh-tool-call-timeout-policy",
         "@deepseek-ai/dsh-subprocess-local",
         "@deepseek-ai/dsh-tools",
         "@deepseek-ai/dsh-system-prompt",
-        "@deepseek-ai/dsh-working-directory"
+        "@deepseek-ai/dsh-working-directory",
+        "@deepseek-ai/dsh-working-directory-context"
       ]
     },
     {
       "id": "web",
       "decision": "selected",
-      "reason": "DeepSeek web search provider is available with the user's API key; the model-facing web tool projects through the generic ACP card with cwd and cancellation isolation.",
+      "reason": "DeepSeek web search provider is available with the user's API key via dsh-deepseek-auth; the model-facing web tool projects through the generic ACP card with cwd and cancellation isolation.",
       "requiredPackages": [
+        "@deepseek-ai/dsh-deepseek-auth",
         "@deepseek-ai/dsh-web",
         "@deepseek-ai/dsh-web-fetch-http",
         "@deepseek-ai/dsh-web-search-deepseek",
@@ -122,10 +127,10 @@
     {
       "id": "generic-tool-projection",
       "decision": "selected",
-      "reason": "All selected model tools run through the native tool executor, remain registry-owned, and project through presentCall, presentResult, and durable presentationMeta.",
+      "reason": "All selected model tools run through the native root tool registry, remain registry-owned, and project through presentCall, presentResult, and durable presentationMeta.",
       "requiredPackages": [
         "@deepseek-ai/dsh-tools",
-        "@deepseek-ai/dsh-tool-executor-native"
+        "@deepseek-ai/dsh-tool-registry-native"
       ]
     },
     {
@@ -185,7 +190,7 @@
     },
     {
       "id": "web-deepseek-api",
-      "reason": "Depends non-optionally on `@deepseek-ai/dsh-llm-deepseek-account` (account-only route/auth package), whereas this standalone editor profile uses API-key auth (`@deepseek-ai/dsh-llm-deepseek-api-key`) with `@deepseek-ai/dsh-web-search-deepseek` and `@deepseek-ai/dsh-web-fetch-http`.",
+      "reason": "Now authenticates via `@deepseek-ai/dsh-deepseek-auth` rather than requiring `@deepseek-ai/dsh-llm-deepseek-account`, but carries separate per-search/fetch API billing and QPS pacing semantics; this standalone editor profile continues with `@deepseek-ai/dsh-web-search-deepseek` and `@deepseek-ai/dsh-web-fetch-http` pending explicit billing and rate-limit review.",
       "excludedCompositionPackages": ["@deepseek-ai/dsh-web-deepseek-api"]
     },
     {
@@ -197,15 +202,10 @@
       ]
     },
     {
-      "id": "tool-working-directory",
-      "reason": "Session working-directory ownership (`@deepseek-ai/dsh-working-directory`) is selected, while the model-mutating `working_directory` tool remains deferred pending ACP client cwd-sync and card review.",
-      "excludedCompositionPackages": ["@deepseek-ai/dsh-tool-working-directory"]
-    },
-    {
       "id": "ptc-tool-execution",
-      "reason": "This profile uses native tool execution (`@deepseek-ai/dsh-tool-executor-native`); programmatic tool calling (`ptc`) requires Node worker/sandbox isolation review.",
+      "reason": "This profile uses the native root tool registry (`@deepseek-ai/dsh-tool-registry-native`); programmatic tool calling (`ptc`) requires Node worker/sandbox isolation review.",
       "excludedCompositionPackages": [
-        "@deepseek-ai/dsh-tool-executor-ptc",
+        "@deepseek-ai/dsh-tool-registry-ptc",
         "@deepseek-ai/dsh-ptc-runtime-node"
       ]
     },
@@ -220,15 +220,25 @@
       ]
     },
     {
+      "id": "sqlite-session-persistence",
+      "reason": "Upstream shipped profiles continue to use JSONL persistence by default; SQLite session event storage remains opt-in pending cross-process migration and locking review.",
+      "excludedCompositionPackages": [
+        "@deepseek-ai/dsh-session-persistence-sqlite"
+      ]
+    },
+    {
       "id": "additional-official-tools-and-context",
-      "reason": "Schedule, office, present, repeat-tool reminder, time-context, and projection-cache plugins require separate ACP surface, storage, or persistence review before inclusion.",
+      "reason": "Schedule, document, cordis introspection, session control/list, present, repeat-tool reminder, time-context, and projection-cache plugins require separate ACP surface, storage, or persistence review before inclusion.",
       "excludedCompositionPackages": [
         "@deepseek-ai/dsh-repeat-tool-reminder",
         "@deepseek-ai/dsh-session-projection-cache",
         "@deepseek-ai/dsh-time-context",
-        "@deepseek-ai/dsh-tool-office",
+        "@deepseek-ai/dsh-tool-cordis",
+        "@deepseek-ai/dsh-tool-document",
         "@deepseek-ai/dsh-tool-present",
-        "@deepseek-ai/dsh-tool-schedule"
+        "@deepseek-ai/dsh-tool-schedule",
+        "@deepseek-ai/dsh-tool-session-control",
+        "@deepseek-ai/dsh-tool-session-list"
       ]
     }
   ],

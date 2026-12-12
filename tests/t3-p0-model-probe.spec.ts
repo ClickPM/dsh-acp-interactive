@@ -790,14 +790,14 @@ describe('P0: T3 zero-residue model probe, staged selection, and catalog disambi
           const flatModelNames = new Map(
             (modelOpt?.options ?? []).flatMap(group => (group.options ?? []).map(opt => [opt.value, opt.name] as const)),
           )
-          expect(flatModelNames.get('deepseek-official:deepseek-v4-pro')).toBe('DeepSeek-V4-Pro (DeepSeek)')
+          expect(flatModelNames.get('deepseek-official:deepseek-v4-pro')).toBe('DeepSeek-V4-Pro (DeepSeek API)')
           expect(flatModelNames.get('custom-gateway:deepseek-v4-pro')).toBe('DeepSeek-V4-Pro (Custom Gateway)')
           expect(flatModelNames.get('custom-gateway:plain-b')).toBe('Plain B')
           expect(flatModelNames.get(encodedLongId)).toBe('Long Route Model')
           expect(decodeModelValue(encodedLongId)).toEqual({ provider: 'custom-gateway', model: longModelId })
 
           const availById = new Map((created.models?.availableModels ?? []).map(model => [model.modelId, model] as const))
-          expect(availById.get('deepseek-official:deepseek-v4-pro')?.name).toBe('DeepSeek-V4-Pro (DeepSeek)')
+          expect(availById.get('deepseek-official:deepseek-v4-pro')?.name).toBe('DeepSeek-V4-Pro (DeepSeek API)')
           expect(availById.get('deepseek-official:deepseek-v4-pro')?._meta?.supportsReasoningEffort).toBe(true)
           expect(availById.get('custom-gateway:deepseek-v4-pro')?.name).toBe('DeepSeek-V4-Pro (Custom Gateway)')
           expect(availById.get('custom-gateway:deepseek-v4-pro')?._meta?.supportsReasoningEffort).toBe(true)

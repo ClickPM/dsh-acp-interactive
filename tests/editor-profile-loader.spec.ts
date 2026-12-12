@@ -29,7 +29,8 @@ it('loads packaged filesystem search with exact cwd and pre-dispatch cancellatio
     'const controller = new AbortController()',
     'controller.abort()',
     "const cancelledBatch = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: ToolCallId('profile-cancel'), name: 'grep', arguments: JSON.stringify({ pattern: 'profileMarker' }) }], agent, signal: controller.signal })",
-    `console.error('${marker}' + JSON.stringify({ tools: ctx.tools.schemas(agent).map(tool => tool.name), live: liveBatch.results[0].result, cancelled: cancelledBatch.results[0].result }))`,
+    "const assembly = await ctx.systemPrompt.assemble({ agent, scope: agent, signal: new AbortController().signal })",
+    `console.error('${marker}' + JSON.stringify({ tools: ctx.tools.getAll(agent).map(tool => tool.name), contexts: assembly.contexts.map(entry => entry.name), live: liveBatch.results[0].result, cancelled: cancelledBatch.results[0].result }))`,
     'process.stdin.destroy()',
     'await handle.dispose()',
     'await ctx.fiber.dispose()',
@@ -48,11 +49,13 @@ it('loads packaged filesystem search with exact cwd and pre-dispatch cancellatio
     expect(line).toBeDefined()
     const result = JSON.parse(line!.slice(marker.length)) as {
       tools: string[]
+      contexts: string[]
       live: { isError: boolean; content: Array<{ type: string; text?: string }>; meta?: unknown }
       cancelled: { isError: boolean; error?: { info?: { code?: string } } }
     }
     expect(stdout).toBe('')
-    expect(result.tools).toEqual(expect.arrayContaining(['glob', 'grep']))
+    expect(result.tools).toEqual(expect.arrayContaining(['glob', 'grep', 'apply_patch']))
+    expect(result.contexts).toContain('working-directory:current')
     expect(result.live).toMatchObject({
       isError: false,
       content: [{ type: 'text', text: 'profile-marker.ts' }],

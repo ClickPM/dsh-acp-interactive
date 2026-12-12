@@ -3,7 +3,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -132,6 +132,7 @@ it('stores a DeepSeek API key through the built terminal setup launcher', async 
 it('recovers one JSONL session across concurrent launcher processes without making close destructive', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-acp-multiprocess-'))
   roots.push(root)
+  const canonicalRoot = await realpath(root)
   const home = join(root, '.dsh')
   const sessions = join(root, 'sessions')
   await Promise.all([mkdir(home), mkdir(sessions)])
@@ -150,7 +151,7 @@ it('recovers one JSONL session across concurrent launcher processes without maki
     await writer.client.closeSession({ sessionId: created.sessionId })
 
     await expect(reader.client.listSessions({ cwd: root })).resolves.toEqual({
-      sessions: [{ sessionId: created.sessionId, cwd: root }],
+      sessions: [{ sessionId: created.sessionId, cwd: canonicalRoot }],
     })
     const loaded = await reader.client.loadSession({
       sessionId: created.sessionId,
@@ -160,14 +161,14 @@ it('recovers one JSONL session across concurrent launcher processes without maki
     expect(loaded.modes?.currentModeId).toBe('plan')
     await reader.client.closeSession({ sessionId: created.sessionId })
     await expect(reader.client.listSessions({ cwd: root })).resolves.toEqual({
-      sessions: [{ sessionId: created.sessionId, cwd: root }],
+      sessions: [{ sessionId: created.sessionId, cwd: canonicalRoot }],
     })
 
     const resumed = await reader.client.resumeSession({ sessionId: created.sessionId, cwd: root })
     expect(resumed.modes?.currentModeId).toBe('plan')
     await reader.client.closeSession({ sessionId: created.sessionId })
     await expect(reader.client.listSessions({ cwd: root })).resolves.toEqual({
-      sessions: [{ sessionId: created.sessionId, cwd: root }],
+      sessions: [{ sessionId: created.sessionId, cwd: canonicalRoot }],
     })
   } catch (error: unknown) {
     throw new Error(
@@ -186,6 +187,7 @@ it('keeps default sessions in the dsh home so a launcher started from another cw
   const secondCwd = join(root, 'second')
   const workspace = join(root, 'workspace')
   await Promise.all([mkdir(home), mkdir(firstCwd), mkdir(secondCwd), mkdir(workspace)])
+  const canonicalWorkspace = await realpath(workspace)
   const writer = startLauncher(firstCwd, home, undefined)
   let reader: LauncherProcess | undefined
   try {
@@ -205,7 +207,7 @@ it('keeps default sessions in the dsh home so a launcher started from another cw
     reader = startLauncher(secondCwd, home, undefined)
     await reader.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
     await expect(reader.client.listSessions({ cwd: workspace })).resolves.toEqual({
-      sessions: [{ sessionId: created.sessionId, cwd: workspace }],
+      sessions: [{ sessionId: created.sessionId, cwd: canonicalWorkspace }],
     })
     const loaded = await reader.client.loadSession({
       sessionId: created.sessionId,

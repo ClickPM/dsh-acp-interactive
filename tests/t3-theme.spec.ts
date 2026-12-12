@@ -33,4 +33,13 @@ describe('bundled DSH Clawd theme', () => {
     expect(urls).toHaveLength(7)
     for (const url of urls) expect(url).toMatch(/^"data:image\/svg\+xml;base64,[\w+/]+=*"$/)
   })
+
+  it('supports the T3 Code 0.1.16 popover viewport wrapper and horizontal rail add-provider slot', () => {
+    expect(css).toContain('[data-slot=popover-popup] div:has(>div>[data-model-picker-effort]){width:100%!important;')
+    expect(css).not.toContain('[data-slot=popover-popup]>div:has(>div>[data-model-picker-effort])')
+    expect(css).toContain('flex-direction:row!important;align-items:center!important;border-bottom:1px solid var(--line);&>div:first-child{')
+    expect(css).toContain('&>div:last-child:not(:first-child){')
+    expect(css).toContain('width:max-content;min-width:100%;')
+    expect(css).toContain('& [data-model-picker-provider=favorites]+div{')
+  })
 })

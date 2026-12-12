@@ -4,7 +4,7 @@
 
 ## 插件
 
-`apply(ctx, config)` 需要 `agents`、`commands`、`llm`、`skills`、`tools`、`sessions`、`sessionPersistence` 和 `sessionQuery`。它只回答自己创建的 agent 的审批请求，并把外来请求交给下一个监听器。一条连接可以拥有多个互相隔离的 session；每个事件、选择、skill 查找和审批在进入 wire 前都会核对精确的 agent 对象。组合 `permissionPresets` 服务后会增加权限 selector；缺少该服务时模型选择仍然可用，而权限配置会省略。
+`apply(ctx, config)` 需要 `agents`、`commands`、`llm`、`skills`、`tools`、`sessions`、`sessionData`、`sessionPersistence` 和 `sessionQuery`。它只回答自己创建的 agent 的审批请求，并把外来请求交给下一个监听器。一条连接可以拥有多个互相隔离的 session；每个事件、选择、skill 查找和审批在进入 wire 前都会核对精确的 agent 对象。组合 `permissionPresets` 服务后会增加权限 selector；缺少该服务时模型选择仍然可用，而权限配置会省略。
 
 | 配置 | 含义 |
 |---|---|
@@ -53,7 +53,7 @@ stdout 仅传输 JSON-RPC 的约束。
 
 插件实现 `initialize`、`session/new`、`session/prompt`、`session/cancel`、`session/list`、`session/load`、`session/resume` 和 `session/close`。`initialize` 接受发送 `protocolVersion >= 1` 的 v2/v1 混合客户端（当缺少 `clientInfo` 或 `clientCapabilities` 时回退读取 v2 的 `info` 与 `capabilities`），并统一返回 `protocolVersion: 1`。文本与 reasoning 增量会立即流式发送。工具调用读取每个工具的 `presentCall`、`presentResult` 和持久化的 `presentationMeta`；`generic`、`diff` 和 `terminal` 意图无需按工具名分支即可映射为 ACP 卡片。Editor profile 的 `glob`／`grep` 由 Harness 的已发布 filesystem-search 插件和随包 ripgrep 执行，仍走相同通用投影。通过 `subagent` 或 `subagent_fork` 工具发起的委托会启动一条受管 activation（`delivery: 'parent'`）并生成同类卡片：初始标题在 `subagent/catalog` 缺失时回退读取子 session 的 `subagent/descriptor`，start 后到达的 `subagent/catalog`（v3）会更新卡片，父 `tool/result` 成功返回时卡片保持 `in_progress` 状态并持续把子 agent 事件折叠为有界 transcript，直到 `subagent/end` 到来才连同子 agent 最终输出一并结算。`todo/write`、`session/title`、请求容量、provider 用量以及命令注册表变化会更新对应的客户端 session。
 
-无状态探针客户端（`clientName === 't3-code-provider-test'` 或 `'t3-code-provider-probe'`）以 `mcpServers: []` 发起 `session/new` 时，仍经过参数与凭据校验，随后仅通过 `ctx.sessions.prepare` 构造未物化的内存 `Session`（不调用 `agents.create()`），正常返回 `configOptions`、`modes` 与 `available_commands_update`，并在取消、关闭或拆卸后在 `$DSH_HOME/acp-sessions` 下不留任何文件。探测期间通过校验的模型与思考档位只保存在该会话的内存中。首次提示、权限预设或模式变更时才创建 `Agent` 并应用暂存选择。
+无状态探针客户端（`clientName === 't3-code-provider-test'` 或 `'t3-code-provider-probe'`）以 `mcpServers: []` 发起 `session/new` 时，仍经过参数与凭据校验，随后仅通过 `ArraySessionData` 与 `ctx.sessions.prepare(data, { mode: 'create' })` 构造未物化的内存 `Session`（不调用 `agents.create()`），正常返回 `configOptions`、`modes` 与 `available_commands_update`，并在取消、关闭或拆卸后在 `$DSH_HOME/acp-sessions` 下不留任何文件。探测期间通过校验的模型与思考档位只保存在该会话的内存中。首次提示、权限预设或模式变更时才创建 `Agent` 并应用暂存选择。当组合中挂载了 `ctx.fs` 时，`session/new` 会通过 `fs.processPath(await fs.resolve(cwd))` 将规范路径写入 `SessionHeader.cwd`，`session/list`、`session/load` 与 `session/resume` 同样按规范路径比对并兼容符号链接别名。
 
 新会话收到第一条合格的文字提示后，会先发布 Harness 的即时确定性回退标题，再异步使用该次主请求已记录的精确 provider/model route 概括标题。模型结果作为新的 `session/title` 事件持久化并通过 `session_info_update` 替换客户端标题；包内组合将 `maxOutputTokens` 设为 `4096`、`timeoutMs` 设为 `60000` 以为思考模型留足输出上限，生成失败、超时或输入超过 4096 字节时保留回退标题，不影响主 agent 响应。后续提示不会自动反复改名。
 

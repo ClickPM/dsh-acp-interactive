@@ -1,6 +1,6 @@
 # DeepSeek Harness · T3 Code 特别适配版
 
-[English](README.md) | **简体中文** · [安装](#安装或升级) · [下载主题](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/dsh-clawd.json) · [2.0.0 更新记录](CHANGELOG.zh.md#200)
+[English](README.md) | **简体中文** · [安装](#安装或升级) · [下载主题](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/dsh-clawd.json) · [2.0.1 更新记录](CHANGELOG.zh.md#201)
 
 [![npm](https://img.shields.io/npm/v/deepseekharness-acp-interactive)](https://www.npmjs.com/package/deepseekharness-acp-interactive)
 [![CI](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml/badge.svg)](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml)
@@ -15,7 +15,7 @@
 在运行代理的机器上安装 Node.js `22.19.0` 及以上的 22.x 版本，或 Node.js `24` 及以上版本。远端工作区需要在远端安装。
 
 ```sh
-npm install --global deepseekharness-acp-interactive@2.0.0
+npm install --global deepseekharness-acp-interactive@2.0.1
 dsh-acp-interactive --setup
 ```
 
@@ -54,7 +54,7 @@ Windows 上直接启动 `node.exe`，将 `lib/bin.js` 的完整路径作为**单
 
 ## 内置 T3 主题
 
-[下载 DSH Clawd](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/dsh-clawd.json) · [查看主题源码](integrations/t3/dsh-clawd.json) · [下载 SHA-256 校验清单](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/SHA256SUMS.txt)
+[下载 DSH Clawd](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/dsh-clawd.json) · [查看主题源码](integrations/t3/dsh-clawd.json) · [下载 SHA-256 校验清单](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/SHA256SUMS.txt)
 
 在使用 T3 界面的设备上，打开 **Settings → Themes**，导入并启用 `dsh-clawd.json`。全局安装的 npm 包也包含同一文件，位于 `npm root -g` 返回的目录下的 `deepseekharness-acp-interactive/integrations/t3/dsh-clawd.json`。
 
@@ -84,7 +84,7 @@ Windows 上直接启动 `node.exe`，将 `lib/bin.js` 的完整路径作为**单
 
 [行为参考](docs/reference.md) · [T3 适配与验证记录](docs/agent-notes/2026-12-11-t3-code.md) · [路线图](docs/roadmap.md) · [更新日志](CHANGELOG.zh.md)
 
-本版本基于 DeepSeek Harness `0.2.2-rc.5` 和 ACP SDK `1.4.0`。同一启动器仍支持 [Zed 等 ACP v1 客户端](docs/compatibility.md)。
+本版本基于 DeepSeek Harness `0.3.0-rc.1` 和 ACP SDK `1.4.0`。同一启动器仍支持 [Zed 等 ACP v1 客户端](docs/compatibility.md)。
 
 ### 验证与 ACP Registry
 

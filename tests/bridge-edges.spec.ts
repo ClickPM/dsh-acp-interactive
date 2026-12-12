@@ -10,7 +10,9 @@ import {
   createUserMessage,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, checkSessionLog, SessionId, SessionLogOffset, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session } from '@deepseek-ai/dsh-session-store'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import ApprovalService, { type ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -396,7 +398,14 @@ describe('interactive ACP bridge edges', () => {
     harness = await makeHarness([])
     const sessionId = await newSession(harness)
     const agent = ownedAgent(harness, sessionId)
-    const foreign = Session.create(SessionId('foreign'))
+    const foreignId = SessionId('foreign')
+    const foreign = Session.fromData(
+      new ArraySessionData(
+        checkSessionLog(foreignId, buildSessionHeader(foreignId), [], SessionLogOffset(0), 'snapshot'),
+        harness.ctx.sessionData,
+      ),
+      { mode: 'create' },
+    )
     const attempt = LlmAttemptId(`${sessionId}:1`)
     const emitFrame = (frame: AssistantStreamFrame, subject: Agent = agent): void => {
       harness!.ctx.emit('agent/assistant-stream', { agent: subject, frame })

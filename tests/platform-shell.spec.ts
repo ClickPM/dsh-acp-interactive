@@ -17,7 +17,7 @@ it('registers and executes PowerShell on Windows or Bash on POSIX hosts', async 
     "const expected = process.platform === 'win32' ? 'pwsh' : 'bash'",
     "const unexpected = process.platform === 'win32' ? 'bash' : 'pwsh'",
     "const command = process.platform === 'win32' ? 'Write-Output dsh-shell-ok' : 'printf dsh-shell-ok'",
-    "const tools = ctx.tools.schemas().map(tool => tool.name)",
+    "const tools = ctx.tools.getAll().map(tool => tool.name)",
     "const execution = await ctx.shell.execute(ctx.shell.resolve({ command }))",
     "const result = await execution.result()",
     `console.error('${marker}' + JSON.stringify({ expected, unexpected, tools, exitCode: result.exitCode, stdout: result.stdout.text }))`,

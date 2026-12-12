@@ -281,7 +281,7 @@ function installGlobalMcpShadow(
 
   const sync = (): void => {
     if (syncing) return
-    const nextNames = agentCtx.tools.definitions()
+    const nextNames = agentCtx.tools.getAll()
       .map(definition => definition.name)
       .filter(name => prefixes.some(prefix => name.startsWith(prefix)))
       .sort()

@@ -1,6 +1,6 @@
 # DeepSeek Harness for T3 Code
 
-**English** | [简体中文](README.zh.md) · [Install](#install-or-upgrade) · [Download the theme](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/dsh-clawd.json) · [What's new in 2.0.0](CHANGELOG.md#200)
+**English** | [简体中文](README.zh.md) · [Install](#install-or-upgrade) · [Download the theme](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/dsh-clawd.json) · [What's new in 2.0.1](CHANGELOG.md#201)
 
 [![npm](https://img.shields.io/npm/v/deepseekharness-acp-interactive)](https://www.npmjs.com/package/deepseekharness-acp-interactive)
 [![CI](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml/badge.svg)](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml)
@@ -15,7 +15,7 @@ Choose a DeepSeek model and reasoning level, review a plan, invoke project skill
 Use Node.js 22.x from `22.19.0` onward, or Node.js `24` or later. Install on the machine that runs the agent. For a remote workspace, run these commands on the remote machine.
 
 ```sh
-npm install --global deepseekharness-acp-interactive@2.0.0
+npm install --global deepseekharness-acp-interactive@2.0.1
 dsh-acp-interactive --setup
 ```
 
@@ -54,7 +54,7 @@ You can also use `/plan`, `/permission`, `/goal`, and `/feedback`. The Harness `
 
 ## Bundled T3 theme
 
-[Download DSH Clawd](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/dsh-clawd.json) · [Theme source](integrations/t3/dsh-clawd.json) · [SHA-256 checksums](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.0/SHA256SUMS.txt)
+[Download DSH Clawd](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/dsh-clawd.json) · [Theme source](integrations/t3/dsh-clawd.json) · [SHA-256 checksums](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/SHA256SUMS.txt)
 
 On the device where you use the T3 interface, open **Settings → Themes**, import `dsh-clawd.json`, and select it. The global npm package includes the same file at `deepseekharness-acp-interactive/integrations/t3/dsh-clawd.json` under the directory printed by `npm root -g`.
 
@@ -84,7 +84,7 @@ T3 discovery probes without MCP servers can switch models and reasoning levels w
 
 [Behavior reference](docs/reference.en.md) · [T3 integration and verification notes (Chinese)](docs/agent-notes/2026-12-11-t3-code.md) · [Roadmap](docs/roadmap.en.md) · [Changelog](CHANGELOG.md)
 
-This release uses DeepSeek Harness `0.2.2-rc.5` and ACP SDK `1.4.0`. The same launcher continues to support [Zed and other ACP v1 clients](docs/compatibility.en.md).
+This release uses DeepSeek Harness `0.3.0-rc.1` and ACP SDK `1.4.0`. The same launcher continues to support [Zed and other ACP v1 clients](docs/compatibility.en.md).
 
 ### Verification and ACP Registry
 

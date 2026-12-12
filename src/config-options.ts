@@ -10,10 +10,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionConfigOption } from '@agentclientprotocol/sdk'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
-import {
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type {
+  LlmReasoningEffortInfo,
+  LlmResolvedModelInfo,
   ReasoningEffortId,
-  type LlmReasoningEffortInfo,
-  type LlmResolvedModelInfo,
 } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 
@@ -45,13 +46,13 @@ export function encodeReasoningValue(value: string): string {
  * @param value - ACP selector value.
  * @returns adapter-owned effort id, or undefined for the route default.
  */
-export function decodeReasoningValue(value: string): ReturnType<typeof ReasoningEffortId> | undefined {
+export function decodeReasoningValue(value: string): ReasoningEffortId | undefined {
   if (value === DEFAULT_REASONING_VALUE) return undefined
   if (!value.startsWith('effort:') || value.length === 'effort:'.length) {
     throw new Error('reasoning value must identify an advertised effort or the route default')
   }
   try {
-    return ReasoningEffortId(decodeURIComponent(value.slice('effort:'.length)))
+    return brandString<ReasoningEffortId>(decodeURIComponent(value.slice('effort:'.length)))
   } catch (error: unknown) {
     throw new Error('reasoning value contains invalid encoding', { cause: error })
   }
@@ -100,7 +101,7 @@ interface ReasoningSelectOption {
 /** Build normalized reasoning choices, preserving any restored effort omitted by the current catalog. */
 function reasoningSelectChoices(
   advertised: readonly LlmReasoningEffortInfo[],
-  reasoningEffort?: ReturnType<typeof ReasoningEffortId>,
+  reasoningEffort?: ReasoningEffortId,
 ): { options: ReasoningSelectOption[]; currentValue: string } {
   const options: ReasoningSelectOption[] = [
     {
@@ -147,7 +148,7 @@ function reasoningConfigOption(
 /** Project one model's per-model reasoning metadata for clients that read compat `models[]._meta`. */
 function modelReasoningMeta(
   resolved: LlmResolvedModelInfo | undefined,
-  activeEffort?: ReturnType<typeof ReasoningEffortId>,
+  activeEffort?: ReasoningEffortId,
 ): SessionModelMeta | undefined {
   if (resolved?.reasoning !== undefined || activeEffort !== undefined) {
     const { options, currentValue } = reasoningSelectChoices(resolved?.reasoning?.efforts ?? [], activeEffort)
