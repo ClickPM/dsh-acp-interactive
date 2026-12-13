@@ -544,7 +544,6 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
       ctx,
       record.agent ?? record.session,
       currentSelection(record),
-      isT3CodeClient(clientName),
     ))
   }
 

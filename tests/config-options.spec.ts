@@ -380,8 +380,8 @@ describe('interactive ACP configuration projection', () => {
     expect(empty.configOptions).toEqual([])
   })
 
-  it('disambiguates colliding model names across providers, duplicate provider names, and same-provider routes without altering route ids', async () => {
-    const { ctx, agent } = fixture({
+  it('preserves raw model names for cross-provider and same-provider collisions without altering route ids', async () => {
+    const { ctx, agent, warnings } = fixture({
       providers: [
         { id: 'deepseek-official', name: 'DeepSeek' },
         { id: 'custom-gw', name: 'Custom Gateway' },
@@ -413,48 +413,36 @@ describe('interactive ACP configuration projection', () => {
       },
     })
 
-    const setup = await sessionConfiguration(ctx, agent, {
-      provider: 'deepseek-official',
-      model: 'deepseek-v4',
-    }, true)
-    const modelOption = setup.configOptions.find(option => option.id === MODEL_CONFIG_ID)
+    const selection = { provider: 'deepseek-official', model: 'deepseek-v4' }
+    const t3Setup = await sessionConfiguration(ctx, agent, selection, true)
+    const genericSetup = await sessionConfiguration(ctx, agent, selection)
+    const liveOptions = await sessionConfigOptions(ctx, agent, selection)
+    expect(warnings).toEqual([])
+    expect(genericSetup).toEqual(t3Setup)
+    expect(liveOptions).toEqual(t3Setup.configOptions)
+
+    const modelOption = t3Setup.configOptions.find(option => option.id === MODEL_CONFIG_ID)
     if (modelOption?.type !== 'select') throw new Error('missing model selector')
     const flattened = modelOption.options.flatMap(entry => 'group' in entry ? entry.options : [entry])
     const expectedPairs: ReadonlyArray<readonly [string, string]> = [
-      ['deepseek-official:deepseek-v4', 'DeepSeek V4 (DeepSeek)'],
+      ['deepseek-official:deepseek-v4', 'DeepSeek V4'],
       ['deepseek-official:unique', 'Unique Model'],
-      ['custom-gw:deepseek-v4', 'DeepSeek V4 (Custom Gateway)'],
-      ['custom-gw:dup-1', 'Same Provider (dup-1)'],
-      ['custom-gw:dup-2', 'Same Provider (dup-2)'],
-      ['custom-gw:mix-1', 'Mixed Collision (Custom Gateway / mix-1)'],
-      ['custom-gw:mix-2', 'Mixed Collision (Custom Gateway / mix-2)'],
-      ['proxy-a:m1', 'Proxy Model (proxy-a)'],
-      ['proxy-b:m1', 'Proxy Model (proxy-b)'],
-      ['blank-name:mix-other', 'Mixed Collision (blank-name)'],
+      ['custom-gw:deepseek-v4', 'DeepSeek V4'],
+      ['custom-gw:dup-1', 'Same Provider'],
+      ['custom-gw:dup-2', 'Same Provider'],
+      ['custom-gw:mix-1', 'Mixed Collision'],
+      ['custom-gw:mix-2', 'Mixed Collision'],
+      ['proxy-a:m1', 'Proxy Model'],
+      ['proxy-b:m1', 'Proxy Model'],
+      ['blank-name:mix-other', 'Mixed Collision'],
     ]
     expect(flattened.map(option => [option.value, option.name])).toEqual(expectedPairs)
-    expect(setup.models?.availableModels.map(model => [model.modelId, model.name])).toEqual(expectedPairs)
+    expect(t3Setup.models?.availableModels.map(model => [model.modelId, model.name])).toEqual(expectedPairs)
+    expect(new Set(expectedPairs.map(([encoded]) => encoded)).size).toBe(expectedPairs.length)
     for (const [encoded] of expectedPairs) {
+      expect(hasModelValue(t3Setup.configOptions, encoded)).toBe(true)
       expect(decodeModelValue(encoded)).toBeDefined()
     }
-  })
-
-  it('keeps generated names distinct from real labels after T3 trims to 160 characters', async () => {
-    const long = 'L'.repeat(160)
-    const { ctx, agent } = fixture({
-      providers: [{ id: 'p', name: 'Gateway' }],
-      models: { p: ['Twin', 'Twin', 'Twin (0)', long + 'A', long + 'B'].map((name, i) => ({
-        provider: 'p', id: String(i), name,
-      })) },
-    })
-    const selection = { provider: 'p', model: '0' }
-    const setup = await sessionConfiguration(ctx, agent, selection, true)
-    expect(await sessionConfigOptions(ctx, agent, selection, true)).toEqual(setup.configOptions)
-    const generic = await sessionConfiguration(ctx, agent, selection)
-    expect(generic.models!.availableModels.slice(0, 2).map(model => model.name)).toEqual(['Twin', 'Twin'])
-    const displayed = setup.models!.availableModels.map(model => model.name.trim().slice(0, 160))
-    expect(new Set(displayed).size).toBe(5)
-    expect(displayed[2]).toBe('Twin (0)')
   })
 
   it('omits thought_level when the active default route has no reasoning while still projecting per-model reasoning metadata', async () => {
@@ -514,6 +502,11 @@ describe('interactive ACP configuration projection', () => {
       providers: [{ id: longProvider, name: 'Long Provider' }],
       models: { [longProvider]: [{ provider: longProvider, id: longModel, name: 'Long Route' }] },
     })
+    await sessionConfiguration(longFixture.ctx, longFixture.agent, {
+      provider: longProvider,
+      model: longModel,
+    })
+    expect(longFixture.warnings).toEqual([])
     const longSetup = await sessionConfiguration(longFixture.ctx, longFixture.agent, {
       provider: longProvider,
       model: longModel,

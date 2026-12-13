@@ -8,7 +8,7 @@ T3 Code is the primary client. We prioritize the DeepSeek Harness experience thr
 
 The [integration study](agent-notes/2026-12-11-t3-code.md) (Chinese) uses T3 Code 0.1.15 and this project's 1.5.1 launcher as its baseline. Version `2.0.0` bundles the [DSH Clawd theme](../integrations/t3/dsh-clawd.json). See the [installation instructions](../README.md#bundled-t3-theme) to enable it. This release includes three areas of T3 integration.
 
-1. [P0 model selection and discovery](agent-notes/2026-12-11-t3-p0-model-probe.md) covers duplicate labels, defaults without reasoning levels, switching in MCP-free probes without leaving files, and applying the selection on the first real request.
+1. [P0 model selection and discovery](agent-notes/2026-12-11-t3-p0-model-probe.md) covers raw model display name passthrough ([update note](agent-notes/2026-12-13-t3-raw-model-names.md)), defaults without reasoning levels, switching in MCP-free probes without leaving files, and applying the selection on the first real request.
 2. [P1 questions, plans and skills](agent-notes/2026-12-11-t3-p1-interaction.md) adds inline custom answers to single-choice questions, mode updates after plan review, and `$name` invocation from Skills.
 3. [P2 long tasks and recovery](agent-notes/2026-12-11-p2-t3-long-tasks-mcp-subagents.md) covers session MCP identities, child cancellation, usage after compaction, bounded log previews and process isolation for development servers.
 

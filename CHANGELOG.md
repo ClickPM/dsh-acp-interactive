@@ -2,6 +2,21 @@
 
 Release notes for [dsh-acp-interactive](README.md). 中文版见 [CHANGELOG.zh.md](CHANGELOG.zh.md).
 
+## 2.0.2
+
+Version `2.0.2` adds a one-click T3 Code registration command (`dsh-acp-interactive install-t3`) and aligns T3 Code model display names with Pi by passing through each provider's raw `model.name` verbatim without appending disambiguation suffixes. DeepSeek Harness stays on `0.3.0-rc.1` and `@agentclientprotocol/sdk` stays on `1.4.0`.
+
+- **One-click T3 Code installer (`dsh-acp-interactive install-t3` / `--install-t3`)**:
+  - Probes whether T3 Code is installed on the machine (`$T3CODE_HOME`, T3 CLI shims, or desktop app bundles) and exits with a clear message without creating files if T3 Code is absent.
+  - Resolves platform-safe launch commands automatically (global executable path on macOS/Linux; `node.exe` + `lib/bin.js` on Windows; warns when invoked from an ephemeral `npx` cache) and atomically registers or updates `providerInstances["dsh-acp-interactive"]` in `$T3CODE_HOME/userdata/settings.json` while preserving unrelated settings, custom instance fields, and the user's active theme.
+  - Supports `--t3-home`/`--base-dir`, `--instance-id`, `--name`, and `--help`/`-h`, writing all CLI text to `stderr` so `stdout` remains strictly reserved for ACP JSON-RPC frames.
+- **Raw model display name passthrough for T3 Code**:
+  - Removed `disambiguateModelNames` and its helper fields in `src/config-options.ts` so both `configOptions` (`category: "model"`) and compat `models.availableModels` preserve each model's original `name` unchanged across same-provider and cross-provider collisions — matching Pi and avoiding redundancy with T3 Code's model ID display.
+  - Preserved reversible route IDs (`encodeModelValue` / `decodeModelValue`) so identically named models remain independently selectable, and retained T3 catalog-limit diagnostics (`warnClientCatalogLimits` for >256 models or >128-character route IDs).
+  - Cleaned up the unused `t3Client` argument from `sessionConfigOptions` and expanded unit and built-launcher test coverage (`tests/config-options.spec.ts`, `tests/t3-p0-model-probe.spec.ts`, `tests/t3-install.spec.ts`).
+
+**Upgrade** by installing `deepseekharness-acp-interactive@2.0.2`, running `dsh-acp-interactive install-t3` if not yet registered in T3 Code, and restarting the agent. See [T3 Code Raw Model Display Name Passthrough](docs/agent-notes/2026-12-13-t3-raw-model-names.md) and [One-Click T3 Code Registration](docs/agent-notes/2026-12-13-t3-one-click-install.md).
+
 ## 2.0.1
 
 Version `2.0.1` upgrades the composed DeepSeek Harness baseline from `0.2.2-rc.5` to `0.3.0-rc.1` (with Cordis `4.2.0` and Schemastery `3.20.0`) and updates the bundled **DSH Clawd** theme for the T3 Code `0.1.16` model picker DOM changes. The advertised ACP surface stays on `@agentclientprotocol/sdk` `1.4.0`.

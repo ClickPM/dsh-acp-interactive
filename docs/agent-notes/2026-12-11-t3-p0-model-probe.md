@@ -30,6 +30,8 @@ Separately, T3's `acpRegistry` picker flattens grouped `category: "model"` optio
 
 ### 2. Disambiguate colliding model names without altering route IDs
 
+> **Superseded (2026-12-13)**: T3 Code already displays each model's encoded `modelId` (slug) alongside its name, and Pi passes through raw `model.name` verbatim. `disambiguateModelNames` has been removed so all clients receive original model display names while keeping unique reversible route IDs. See [2026-12-13-t3-raw-model-names.md](2026-12-13-t3-raw-model-names.md).
+
 - `encodeModelValue(provider, model)` and `decodeModelValue(value)` stay unchanged and reversible.
 - `disambiguateModelNames` in `src/config-options.ts` groups T3 entries by the case-insensitive first 160 characters of the trimmed name and appends a short suffix **only** when two or more entries collide:
   - Cross-provider collisions with unique provider display names: `<Name> (<ProviderName>)` (falling back to `<providerId>` if a provider's display name is blank or shared by multiple colliding providers).

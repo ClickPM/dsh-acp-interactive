@@ -1,6 +1,6 @@
 # DeepSeek Harness · T3 Code 特别适配版
 
-[English](README.md) | **简体中文** · [安装](#安装或升级) · [下载主题](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/dsh-clawd.json) · [2.0.1 更新记录](CHANGELOG.zh.md#201)
+[English](README.md) | **简体中文** · [安装](#安装或升级) · [下载主题](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.2/dsh-clawd.json) · [2.0.2 更新记录](CHANGELOG.zh.md#202)
 
 [![npm](https://img.shields.io/npm/v/deepseekharness-acp-interactive)](https://www.npmjs.com/package/deepseekharness-acp-interactive)
 [![CI](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml/badge.svg)](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml)
@@ -15,7 +15,8 @@
 在运行代理的机器上安装 Node.js `22.19.0` 及以上的 22.x 版本，或 Node.js `24` 及以上版本。远端工作区需要在远端安装。
 
 ```sh
-npm install --global deepseekharness-acp-interactive@2.0.1
+npm install --global deepseekharness-acp-interactive@2.0.2
+dsh-acp-interactive install-t3
 dsh-acp-interactive --setup
 ```
 
@@ -25,7 +26,17 @@ dsh-acp-interactive --setup
 
 ## 在 T3 Code 中使用
 
-以下菜单路径以 T3 Code `0.1.15` 为准。
+运行一键安装命令即可自动将 `dsh-acp-interactive` 注册到本机 T3 Code：
+
+```sh
+dsh-acp-interactive install-t3
+```
+
+该命令会先检测本机是否已安装 T3 Code（未安装时明确提示且不会创建任何文件），按 macOS、Linux 或 Windows 自动解析正确的启动命令与参数，并原子更新 `$T3CODE_HOME/userdata/settings.json` 中的 `providerInstances["dsh-acp-interactive"]`，保留其他提供商配置与当前主题不变。可选参数：`--t3-home <dir>`、`--instance-id <id>`、`--name <label>`。
+
+### 手动配置
+
+以下菜单路径以 T3 Code `0.1.15`+ 为准。
 
 1. 打开 **Settings → Providers → Add provider → Show more → Use local command**。
 2. 按下表填写可执行文件和参数。表中的命令在代理所在机器的终端运行，把输出的绝对路径填入 T3。
@@ -44,7 +55,7 @@ Windows 上直接启动 `node.exe`，将 `lib/bin.js` 的完整路径作为**单
 
 | 操作 | T3 中的行为 |
 | --- | --- |
-| 切换模型和思考强度 | 同名模型附加提供商或模型 ID。`Default` 使用提供商默认值，`Off` 仅在模型支持时显示。切换在下一次模型请求生效。 |
+| 切换模型和思考强度 | 模型直接保留原始显示名称，并使用唯一路由 ID 切换。`Default` 使用提供商默认值，`Off` 仅在模型支持时显示。切换在下一次模型请求生效。 |
 | 回答问题 | 单选题的选项和「其他」输入框位于同一张卡片。多选题保留独立补充栏。 |
 | 调用技能 | 从 **Skills** 选择 `$name`。执行前按当前目录和会话重新校验，真实命令与技能重名时命令优先。 |
 | 检查工具与子任务 | 查看文件差异、终端结果和会话 MCP 工具来源。嵌套子任务汇总到父卡片，取消时一并中断。 |
@@ -54,7 +65,7 @@ Windows 上直接启动 `node.exe`，将 `lib/bin.js` 的完整路径作为**单
 
 ## 内置 T3 主题
 
-[下载 DSH Clawd](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/dsh-clawd.json) · [查看主题源码](integrations/t3/dsh-clawd.json) · [下载 SHA-256 校验清单](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/SHA256SUMS.txt)
+[下载 DSH Clawd](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.2/dsh-clawd.json) · [查看主题源码](integrations/t3/dsh-clawd.json) · [下载 SHA-256 校验清单](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.2/SHA256SUMS.txt)
 
 在使用 T3 界面的设备上，打开 **Settings → Themes**，导入并启用 `dsh-clawd.json`。全局安装的 npm 包也包含同一文件，位于 `npm root -g` 返回的目录下的 `deepseekharness-acp-interactive/integrations/t3/dsh-clawd.json`。
 

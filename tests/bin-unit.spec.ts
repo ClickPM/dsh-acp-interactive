@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   loadLayeredEnv: vi.fn(),
   loadUserPatches: vi.fn(() => undefined),
   runDeepSeekApiKeySetup: vi.fn(() => Promise.resolve()),
+  runT3InstallCli: vi.fn(() => 0),
   provide: vi.fn(),
   launchEnvironmentKey: Symbol('launch-environment'),
   /** Callbacks the launcher hands to stream.finished(process.stdin, ...). */
@@ -26,6 +27,14 @@ vi.mock('../src/setup.js', () => ({
   loadUserPatches: mocks.loadUserPatches,
   runDeepSeekApiKeySetup: mocks.runDeepSeekApiKeySetup,
 }))
+
+vi.mock('../src/t3-install.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/t3-install.js')>()
+  return {
+    ...actual,
+    runT3InstallCli: mocks.runT3InstallCli,
+  }
+})
 
 vi.mock('node:stream', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:stream')>()
@@ -119,5 +128,35 @@ it('runs --setup with explicit DSH_HOME and disposes without wiring ACP stdin sh
     expect(mocks.stdinFinished).toHaveLength(0)
   } finally {
     process.argv = originalArgv
+  }
+})
+
+it('handles --help and install-t3 in bin.ts without booting Cordis', async () => {
+  vi.resetModules()
+  mocks.boot.mockReset()
+  mocks.runT3InstallCli.mockReset()
+  const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+  const originalArgv = process.argv
+  const originalExitCode = process.exitCode
+  try {
+    process.argv = ['node', 'bin.js', '--help']
+    await import('../src/bin.js')
+    expect(mocks.boot).not.toHaveBeenCalled()
+    expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining('dsh-acp-interactive install-t3'))
+
+    vi.resetModules()
+    mocks.runT3InstallCli.mockReturnValue(1)
+    process.argv = ['node', 'bin.js', 'install-t3']
+    await import('../src/bin.js')
+    expect(mocks.boot).not.toHaveBeenCalled()
+    expect(mocks.runT3InstallCli).toHaveBeenCalledWith(['install-t3'], expect.objectContaining({
+      argv1: 'bin.js',
+      execPath: process.execPath,
+      themePath: expect.stringMatching(/[\\/]integrations[\\/]t3[\\/]dsh-clawd\.json$/),
+    }))
+    expect(process.exitCode).toBe(1)
+  } finally {
+    process.argv = originalArgv
+    process.exitCode = originalExitCode
   }
 })

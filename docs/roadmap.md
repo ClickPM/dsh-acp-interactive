@@ -8,7 +8,7 @@ T3 Code 是首要客户端。优先改善通过 `acpRegistry` 使用 DeepSeek Ha
 
 [适配分析与验证记录](agent-notes/2026-12-11-t3-code.md)以 T3 Code 0.1.15 和本项目 1.5.1 为基线。`2.0.0` 内置 [DSH Clawd](../integrations/t3/dsh-clawd.json) 主题，启用方式见[安装说明](../README.zh.md#内置-t3-主题)。本次发布包含以下三项适配。
 
-1. [P0 模型选择与探测](agent-notes/2026-12-11-t3-p0-model-probe.md) 覆盖同名区分、无思考默认路由、无 MCP 探针切换后关闭或退出不留文件，以及首次正式请求应用选择。
+1. [P0 模型选择与探测](agent-notes/2026-12-11-t3-p0-model-probe.md) 覆盖原样透传模型显示名（[变更记录](agent-notes/2026-12-13-t3-raw-model-names.md)）、无思考默认路由、无 MCP 探针切换后关闭或退出不留文件，以及首次正式请求应用选择。
 2. [P1 提问、计划与技能](agent-notes/2026-12-11-t3-p1-interaction.md) 支持单选题内补充答案、计划评审后的模式同步和 Skills 列表的 `$name` 调用。
 3. [P2 长任务与恢复](agent-notes/2026-12-11-p2-t3-long-tasks-mcp-subagents.md) 覆盖会话 MCP 工具归属、子任务取消、压缩后用量、长日志预览及开发服务的进程隔离。
 

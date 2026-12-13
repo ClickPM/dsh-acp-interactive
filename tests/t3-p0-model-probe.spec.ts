@@ -124,7 +124,7 @@ function readBody(req: IncomingMessage): Promise<string> {
   })
 }
 
-describe('P0: T3 zero-residue model probe, staged selection, and catalog disambiguation', () => {
+describe('P0: T3 zero-residue model probe, staged selection, and raw model names', () => {
   let harness: BridgeHarness | undefined
   const roots: string[] = []
 
@@ -163,6 +163,14 @@ describe('P0: T3 zero-residue model probe, staged selection, and catalog disambi
             },
             {
               provider: 'custom',
+              id: 'deepseek-v4-pro-mirror',
+              name: 'DeepSeek V4 Pro',
+              context: { contextWindow: 128_000 },
+              inputModalities: ['text'],
+              reasoning: { efforts: [{ id: low, name: 'Low' }] },
+            },
+            {
+              provider: 'custom',
               id: 'plain-b',
               name: 'Plain B',
               context: { contextWindow: 64_000 },
@@ -180,10 +188,10 @@ describe('P0: T3 zero-residue model probe, staged selection, and catalog disambi
       })
 
       // Default route has NO reasoning effort: omit thought_level (do not fabricate),
-      // while still advertising truthful per-model _meta and disambiguated duplicate names.
+      // while still advertising truthful per-model _meta and raw model display names.
       const created = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] }) as {
         sessionId: string
-        configOptions?: Array<{ id: string; currentValue?: string; options?: unknown[] }>
+        configOptions?: Array<{ id: string; currentValue?: string; options?: Array<{ group?: string; options?: Array<{ value: string; name: string }> }> }>
         models?: {
           currentModelId: string
           availableModels: Array<{ modelId: string; name: string; _meta?: Record<string, unknown> }>
@@ -193,15 +201,28 @@ describe('P0: T3 zero-residue model probe, staged selection, and catalog disambi
       expect(harness.persisted.size).toBe(0)
       expect(created.configOptions?.find(option => option.id === 'reasoning_effort')).toBeUndefined()
       expect(created.models?.currentModelId).toBe('custom:plain-b')
+      const createdModelOption = created.configOptions?.find(option => option.id === 'model')
+      const createdModelNames = new Map(
+        (createdModelOption?.options ?? []).flatMap(group => (group.options ?? []).map(opt => [opt.value, opt.name] as const)),
+      )
+      expect(createdModelNames.get('official:deepseek-v4-pro')).toBe('DeepSeek V4 Pro')
+      expect(createdModelNames.get('custom:deepseek-v4-pro')).toBe('DeepSeek V4 Pro')
+      expect(createdModelNames.get('custom:deepseek-v4-pro-mirror')).toBe('DeepSeek V4 Pro')
+      expect(createdModelNames.get('custom:plain-b')).toBe('Plain B')
       expect(created.models?.availableModels).toEqual(expect.arrayContaining([
         expect.objectContaining({
           modelId: 'official:deepseek-v4-pro',
-          name: 'DeepSeek V4 Pro (DeepSeek)',
+          name: 'DeepSeek V4 Pro',
           _meta: expect.objectContaining({ supportsReasoningEffort: true, reasoningEffort: 'default' }),
         }),
         expect.objectContaining({
           modelId: 'custom:deepseek-v4-pro',
-          name: 'DeepSeek V4 Pro (Custom Gateway)',
+          name: 'DeepSeek V4 Pro',
+          _meta: expect.objectContaining({ supportsReasoningEffort: true, reasoningEffort: 'default' }),
+        }),
+        expect.objectContaining({
+          modelId: 'custom:deepseek-v4-pro-mirror',
+          name: 'DeepSeek V4 Pro',
           _meta: expect.objectContaining({ supportsReasoningEffort: true, reasoningEffort: 'default' }),
         }),
         expect.objectContaining({
@@ -261,6 +282,16 @@ describe('P0: T3 zero-residue model probe, staged selection, and catalog disambi
         configId: 'reasoning_effort',
         value: 'effort:low',
       })
+      // Switch to same-provider duplicate route -> distinct route ID stays switchable with raw name preserved.
+      const toCustomMirror = await harness.client.setSessionConfigOption({
+        sessionId: created.sessionId,
+        configId: 'model',
+        value: 'custom:deepseek-v4-pro-mirror',
+      })
+      expect(toCustomMirror.configOptions).toContainEqual(expect.objectContaining({
+        id: 'model',
+        currentValue: 'custom:deepseek-v4-pro-mirror',
+      }))
       const backToPlain = await harness.client.setSessionConfigOption({
         sessionId: created.sessionId,
         configId: 'model',
@@ -627,7 +658,7 @@ describe('P0: T3 zero-residue model probe, staged selection, and catalog disambi
     await harness.client.closeSession({ sessionId: normal.sessionId })
   })
 
-  it('built launcher: runs T3 discovery on a non-reasoning default route, disambiguates duplicate names, leaves zero files on close/cancel/EOF, and applies staged selection on first real prompt', { timeout: 30_000 }, async () => {
+  it('built launcher: runs T3 discovery on a non-reasoning default route, preserves raw duplicate model names, leaves zero files on close/cancel/EOF, and applies staged selection on first real prompt', { timeout: 30_000 }, async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-p0-launcher-'))
     roots.push(root)
     const home = join(root, '.dsh')
@@ -723,6 +754,13 @@ describe('P0: T3 zero-residue model probe, staged selection, and catalog disambi
         '            reasoningEfforts:',
         '              low: low',
         '              high: high',
+        '          - id: deepseek-v4-pro-mirror',
+        '            name: DeepSeek-V4-Pro',
+        '            contextWindow: 128000',
+        '            maxTokens: 16384',
+        '            input: [text]',
+        '            reasoningEfforts:',
+        '              low: low',
         '          - id: plain-b',
         '            name: Plain B',
         '            contextWindow: 64000',
@@ -785,22 +823,25 @@ describe('P0: T3 zero-residue model probe, staged selection, and catalog disambi
           // Default route plain-b has no reasoning efforts: thought_level must be omitted, never fabricated.
           expect(created.configOptions?.find(option => option.id === 'reasoning_effort')).toBeUndefined()
           expect(created.models?.currentModelId).toBe('custom-gateway:plain-b')
-          // Duplicate display names are disambiguated in both configOptions and models.availableModels.
+          // Duplicate display names preserve raw model.name verbatim in both configOptions and models.availableModels.
           const modelOpt = created.configOptions?.find(option => option.id === 'model')
           const flatModelNames = new Map(
             (modelOpt?.options ?? []).flatMap(group => (group.options ?? []).map(opt => [opt.value, opt.name] as const)),
           )
-          expect(flatModelNames.get('deepseek-official:deepseek-v4-pro')).toBe('DeepSeek-V4-Pro (DeepSeek API)')
-          expect(flatModelNames.get('custom-gateway:deepseek-v4-pro')).toBe('DeepSeek-V4-Pro (Custom Gateway)')
+          expect(flatModelNames.get('deepseek-official:deepseek-v4-pro')).toBe('DeepSeek-V4-Pro')
+          expect(flatModelNames.get('custom-gateway:deepseek-v4-pro')).toBe('DeepSeek-V4-Pro')
+          expect(flatModelNames.get('custom-gateway:deepseek-v4-pro-mirror')).toBe('DeepSeek-V4-Pro')
           expect(flatModelNames.get('custom-gateway:plain-b')).toBe('Plain B')
           expect(flatModelNames.get(encodedLongId)).toBe('Long Route Model')
           expect(decodeModelValue(encodedLongId)).toEqual({ provider: 'custom-gateway', model: longModelId })
 
           const availById = new Map((created.models?.availableModels ?? []).map(model => [model.modelId, model] as const))
-          expect(availById.get('deepseek-official:deepseek-v4-pro')?.name).toBe('DeepSeek-V4-Pro (DeepSeek API)')
+          expect(availById.get('deepseek-official:deepseek-v4-pro')?.name).toBe('DeepSeek-V4-Pro')
           expect(availById.get('deepseek-official:deepseek-v4-pro')?._meta?.supportsReasoningEffort).toBe(true)
-          expect(availById.get('custom-gateway:deepseek-v4-pro')?.name).toBe('DeepSeek-V4-Pro (Custom Gateway)')
+          expect(availById.get('custom-gateway:deepseek-v4-pro')?.name).toBe('DeepSeek-V4-Pro')
           expect(availById.get('custom-gateway:deepseek-v4-pro')?._meta?.supportsReasoningEffort).toBe(true)
+          expect(availById.get('custom-gateway:deepseek-v4-pro-mirror')?.name).toBe('DeepSeek-V4-Pro')
+          expect(availById.get('custom-gateway:deepseek-v4-pro-mirror')?._meta?.supportsReasoningEffort).toBe(true)
           expect(availById.get('custom-gateway:plain-b')?._meta).toEqual({ supportsReasoningEffort: false })
           expect(availById.get(encodedLongId)?.modelId).toBe(encodedLongId)
           expect(stderrLines.every(line => !line.includes('sk-p0-'))).toBe(true)
@@ -816,6 +857,16 @@ describe('P0: T3 zero-residue model probe, staged selection, and catalog disambi
             category: 'thought_level',
             currentValue: 'default',
           }))
+          const officialSwitchModelOpt = officialSwitch.configOptions.find(option => option.id === 'model')
+          if (officialSwitchModelOpt?.type !== 'select') throw new Error('missing model option after switch')
+          const switchedModelNames = new Map(
+            officialSwitchModelOpt.options.flatMap(entry => 'group' in entry
+              ? entry.options.map(opt => [opt.value, opt.name] as const)
+              : [[entry.value, entry.name] as const]),
+          )
+          expect(switchedModelNames.get('deepseek-official:deepseek-v4-pro')).toBe('DeepSeek-V4-Pro')
+          expect(switchedModelNames.get('custom-gateway:deepseek-v4-pro')).toBe('DeepSeek-V4-Pro')
+          expect(switchedModelNames.get('custom-gateway:deepseek-v4-pro-mirror')).toBe('DeepSeek-V4-Pro')
           const longSwitch = await client.setSessionConfigOption({
             sessionId: created.sessionId,
             configId: 'model',
@@ -826,6 +877,19 @@ describe('P0: T3 zero-residue model probe, staged selection, and catalog disambi
             currentValue: encodedLongId,
           }))
           expect(longSwitch.configOptions.find(option => option.id === 'reasoning_effort')).toBeUndefined()
+          const mirrorSwitch = await client.setSessionConfigOption({
+            sessionId: created.sessionId,
+            configId: 'model',
+            value: 'custom-gateway:deepseek-v4-pro-mirror',
+          })
+          expect(mirrorSwitch.configOptions).toContainEqual(expect.objectContaining({
+            id: 'model',
+            currentValue: 'custom-gateway:deepseek-v4-pro-mirror',
+          }))
+          expect(mirrorSwitch.configOptions).toContainEqual(expect.objectContaining({
+            id: 'reasoning_effort',
+            currentValue: 'default',
+          }))
           const customSwitch = await client.setSessionConfigOption({
             sessionId: created.sessionId,
             configId: 'model',

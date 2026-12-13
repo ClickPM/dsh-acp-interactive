@@ -2,6 +2,21 @@
 
 [dsh-acp-interactive](README.zh.md) 的版本说明。English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2.0.2
+
+`2.0.2` 新增一键注册到 T3 Code 的安装命令（`dsh-acp-interactive install-t3`），并将 T3 Code 的模型名称展示与 Pi 对齐：直接原样透传各 provider 的原始 `model.name`，不再附加消歧后缀。组合的 DeepSeek Harness 基线保持在 `0.3.0-rc.1`，ACP SDK 保持 `1.4.0`。
+
+- **T3 Code 一键安装命令（`dsh-acp-interactive install-t3` / `--install-t3`）**：
+  - 自动检测本机是否已安装 T3 Code（检查 `$T3CODE_HOME`、T3 CLI shim 与桌面应用路径）；若未安装则明确提示并直接返回非零状态，不创建任何目录或文件。
+  - 按平台自动解析正确的本地启动命令（macOS/Linux 使用稳定可执行路径；Windows 使用 `node.exe` + `lib/bin.js`；从临时 `npx` 缓存执行时给出全局安装提示），原子更新 `$T3CODE_HOME/userdata/settings.json` 中的 `providerInstances["dsh-acp-interactive"]`，保留其他提供商设置、已有自定义字段与当前主题不变。
+  - 支持 `--t3-home`/`--base-dir`、`--instance-id`、`--name` 与 `--help`/`-h`，所有提示输出至 `stderr`，严格保持 `stdout` 仅用于 ACP JSON-RPC 帧。
+- **T3 Code 原样透传模型显示名**：
+  - 移除 `src/config-options.ts` 中的 `disambiguateModelNames` 及相关辅助逻辑，使 `configOptions`（`category: "model"`）与 compat `models.availableModels` 在同 provider 和跨 provider 重名场景下均原样保留模型原始 `name`，与 Pi 展示风格一致，避免与 T3 Code 旁注的 modelId 信息冗余。
+  - 保留可逆路由 ID 编码（`encodeModelValue` / `decodeModelValue`），确保同名模型仍可按唯一路由 ID 独立切换；保留面向 T3 的目录上限诊断告警（`warnClientCatalogLimits`，超过 256 个模型或 128 字符路由 ID 时记录告警）。
+  - 清理 `sessionConfigOptions` 不再需要的 `t3Client` 参数，并补充单元测试与真实 built launcher 回归验证（`tests/config-options.spec.ts`、`tests/t3-p0-model-probe.spec.ts`、`tests/t3-install.spec.ts`）。
+
+**升级提示**　安装 `deepseekharness-acp-interactive@2.0.2` 后重启代理；首次接入 T3 Code 可直接运行 `dsh-acp-interactive install-t3`。详见 [模型名称透传记录](docs/agent-notes/2026-12-13-t3-raw-model-names.md) 与 [T3 一键安装记录](docs/agent-notes/2026-12-13-t3-one-click-install.md)。
+
 ## 2.0.1
 
 `2.0.1` 将组合的 DeepSeek Harness 基线从 `0.2.2-rc.5` 升级至 `0.3.0-rc.1`（同步升级 Cordis `4.2.0` 与 Schemastery `3.20.0`），并同步更新内置 **DSH Clawd** 主题以适配 T3 Code `0.1.16` 的模型选择器 DOM 变更。公布的 ACP 能力面继续保持 `@agentclientprotocol/sdk` `1.4.0`。

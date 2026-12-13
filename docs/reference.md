@@ -11,7 +11,7 @@
 | `provider` | 新建 agent 使用的可选 provider route。 |
 | `model` | 新建 agent 使用的可选模型 id。 |
 
-`stream` 只是运行时测试覆盖项。生产环境的 stdout 仅承载 ACP 帧，输入帧来自 stdin。
+`stream` 只是运行时测试覆盖项。生产环境的 stdout 仅承载 ACP 帧，输入帧来自 stdin。独立 CLI 子命令 `dsh-acp-interactive install-t3`（别名 `--install-t3`）与 `--help` 在不启动 Cordis 的前提下运行，所有提示均写向 stderr：`install-t3` 仅在检测到本机已安装 T3 Code 时才原子更新 `$T3CODE_HOME/userdata/settings.json` 的 `providerInstances` 条目，未安装 T3 Code 时明确提示并以状态码 `1` 退出且不创建任何文件。
 ## 认证与凭据
 
 首次使用 DeepSeek 官方 API 前，可在终端运行：
@@ -81,7 +81,7 @@ T3 的 Skills 列表使用 `$name`。适配器只在用户正文中识别独立�
 
 ## Session 配置
 
-`session/new`、`session/load` 和 `session/resume` 返回完整的 ACP `configOptions` 列表。模型 selector 按 provider 对各 adapter 的建议目录分组，每个值编码完整的 provider/model route。选择状态通过 agent 安装阶段挂载的 `installModelSelection(agentCtx)` 与 `agent.model.current()` / `agent.model.select(...)` 读写（未物化探针优先读取暂存选择，其次使用部署默认值），因此所选 route 在下一个进入 prompt assembly 的 model step 生效；已经进入 assembly 或正在运行的 step 保留已捕获 route。恢复的 session 使用最后一条已记录的选择或 request header；若目录不再公布该 route，它仍作为 current-only 行显示，不会被组合默认值替换。客户端提交不在当前目录中的值会被拒绝。
+`session/new`、`session/load` 和 `session/resume` 返回完整的 ACP `configOptions` 列表。模型 selector 按 provider 对各 adapter 的建议目录分组，直接保留各模型的原始显示名（不附加消歧后缀），每个值编码完整的 provider/model route。选择状态通过 agent 安装阶段挂载的 `installModelSelection(agentCtx)` 与 `agent.model.current()` / `agent.model.select(...)` 读写（未物化探针优先读取暂存选择，其次使用部署默认值），因此所选 route 在下一个进入 prompt assembly 的 model step 生效；已经进入 assembly 或正在运行的 step 保留已捕获 route。恢复的 session 使用最后一条已记录的选择或 request header；若目录不再公布该 route，它仍作为 current-only 行显示，不会被组合默认值替换。客户端提交不在当前目录中的值会被拒绝。
 
 配置投影接受 ACP 1.x 的 `model_config` category，并按客户端 `session.configOptions.boolean` 能力协商 boolean option。当前组合没有真实 boolean 领域配置，因此不会制造或公布开关；未知 boolean 配置与错误值类型均明确拒绝。
 

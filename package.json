@@ -1,6 +1,6 @@
 {
   "name": "deepseekharness-acp-interactive",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "DeepSeek Harness for T3 Code with model and reasoning selectors, plan review, project skills, and the DSH Clawd theme. Supports ACP v1.",
   "license": "MIT",
   "repository": {
@@ -48,6 +48,7 @@
     "test:all": "npm test && npm run test:harness && npm run check:profile",
     "check:profile": "node scripts/check-editor-profile.mjs",
     "check:registry": "node scripts/check-registry-entry.mjs",
+    "install:t3": "npm run build && node lib/bin.js install-t3",
     "verify:packed": "node scripts/verify-packed-install.mjs"
   },
   "keywords": [

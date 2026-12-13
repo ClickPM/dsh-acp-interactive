@@ -1,6 +1,6 @@
 # DeepSeek Harness for T3 Code
 
-**English** | [简体中文](README.zh.md) · [Install](#install-or-upgrade) · [Download the theme](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/dsh-clawd.json) · [What's new in 2.0.1](CHANGELOG.md#201)
+**English** | [简体中文](README.zh.md) · [Install](#install-or-upgrade) · [Download the theme](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.2/dsh-clawd.json) · [What's new in 2.0.2](CHANGELOG.md#202)
 
 [![npm](https://img.shields.io/npm/v/deepseekharness-acp-interactive)](https://www.npmjs.com/package/deepseekharness-acp-interactive)
 [![CI](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml/badge.svg)](https://github.com/ClickPM/dsh-acp-interactive/actions/workflows/ci.yml)
@@ -15,7 +15,8 @@ Choose a DeepSeek model and reasoning level, review a plan, invoke project skill
 Use Node.js 22.x from `22.19.0` onward, or Node.js `24` or later. Install on the machine that runs the agent. For a remote workspace, run these commands on the remote machine.
 
 ```sh
-npm install --global deepseekharness-acp-interactive@2.0.1
+npm install --global deepseekharness-acp-interactive@2.0.2
+dsh-acp-interactive install-t3
 dsh-acp-interactive --setup
 ```
 
@@ -25,7 +26,17 @@ Upgrading from 1.x keeps the same executable, credentials, and session directory
 
 ## Use with T3 Code
 
-These menu names follow T3 Code `0.1.15`.
+Run the one-click installer to register `dsh-acp-interactive` in T3 Code automatically:
+
+```sh
+dsh-acp-interactive install-t3
+```
+
+The command checks whether T3 Code is installed on this machine (reporting clearly if T3 Code is not installed without creating files), resolves the right launch command for macOS, Linux, or Windows, and atomically registers `providerInstances["dsh-acp-interactive"]` in `$T3CODE_HOME/userdata/settings.json` while keeping your other providers and active theme untouched. Optional flags: `--t3-home <dir>`, `--instance-id <id>`, and `--name <label>`.
+
+### Manual setup
+
+These menu names follow T3 Code `0.1.15`+.
 
 1. Open **Settings → Providers → Add provider → Show more → Use local command**.
 2. Run the commands below in a terminal on the agent machine. Paste the resulting absolute paths into T3.
@@ -44,7 +55,7 @@ Try switching to Plan mode and asking, “Find the slowest test suite in this re
 
 | Task | What happens in T3 |
 | --- | --- |
-| Change models or reasoning levels | Duplicate names include the provider or model ID. `Default` uses the provider default. `Off` appears only on models that support it. Your choice takes effect on the next model request. |
+| Change models or reasoning levels | Models keep their original display names and switch by unique route ID. `Default` uses the provider default. `Off` appears only on models that support it. Your choice takes effect on the next model request. |
 | Answer a question | A single-choice card includes a custom answer field. Multiple-choice questions keep a separate field for extra text. |
 | Invoke a skill | Pick `$name` from **Skills**. Harness checks the current workspace and session before invocation. A command takes priority over a skill with the same name. |
 | Follow tools and subtasks | Inspect file diffs, terminal results, and the source of session MCP calls. Nested tasks share the parent card and stop when you cancel the parent. |
@@ -54,7 +65,7 @@ You can also use `/plan`, `/permission`, `/goal`, and `/feedback`. The Harness `
 
 ## Bundled T3 theme
 
-[Download DSH Clawd](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/dsh-clawd.json) · [Theme source](integrations/t3/dsh-clawd.json) · [SHA-256 checksums](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.1/SHA256SUMS.txt)
+[Download DSH Clawd](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.2/dsh-clawd.json) · [Theme source](integrations/t3/dsh-clawd.json) · [SHA-256 checksums](https://github.com/ClickPM/dsh-acp-interactive/releases/download/v2.0.2/SHA256SUMS.txt)
 
 On the device where you use the T3 interface, open **Settings → Themes**, import `dsh-clawd.json`, and select it. The global npm package includes the same file at `deepseekharness-acp-interactive/integrations/t3/dsh-clawd.json` under the directory printed by `npm root -g`.
 

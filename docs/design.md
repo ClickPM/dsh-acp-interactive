@@ -133,7 +133,7 @@ dsh agent loop -> selected provider (DeepSeek or user-configured route)
 
 ## T3 Code 适配（2.0.0）
 
-无 MCP 的 T3 探针在会话配置队列里校验和暂存模型与档位。只有首次提示、权限预设或模式变更才需要创建代理。适配器在写入暂存选择前接管代理，写入失败时重试仍使用同一个代理和选择。T3 单选表单、技能目录和模型显示名只对已识别的客户端生效。计划模式和权限继续分别由 Harness 管理。详见[实现与审计记录](agent-notes/2026-12-11-t3-code.md)。
+无 MCP 的 T3 探针在会话配置队列里校验和暂存模型与档位。只有首次提示、权限预设或模式变更才需要创建代理。适配器在写入暂存选择前接管代理，写入失败时重试仍使用同一个代理和选择。模型目录直接透传各 provider 的原始模型显示名（与 Pi 一致），T3 单选表单、技能目录和目录上限诊断只对已识别的客户端生效。计划模式和权限继续分别由 Harness 管理。详见[实现与审计记录](agent-notes/2026-12-11-t3-code.md)与[模型名称透传记录](agent-notes/2026-12-13-t3-raw-model-names.md)。
 
 ## 后续阶段
 
@@ -141,7 +141,7 @@ dsh agent loop -> selected provider (DeepSeek or user-configured route)
 
 ## T3 Code 连接方式
 
-在 Providers 中添加本地命令，按[安装说明](../README.zh.md#在-t3-code-中使用)指定可执行文件和参数。T3 的实例 ID 标识选择器中的一个入口。该入口可以包含多个 Harness provider，切换路由仍使用 ACP 返回的完整模型 ID。可选主题只依赖客户端展示的数据，未导入主题时可用相同的模型和思考档位。
+运行 `dsh-acp-interactive install-t3` 可自动检测本机 T3 Code（未安装时明确提示且不写盘）并将 `dsh-acp-interactive` 原子写入 `$T3CODE_HOME/userdata/settings.json` 的 `providerInstances`，同时保持用户主题设置不变（详见[一键安装记录](agent-notes/2026-12-13-t3-one-click-install.md)）。也可在 Providers 中手动添加本地命令，按[安装说明](../README.zh.md#在-t3-code-中使用)指定可执行文件和参数。T3 的实例 ID 标识选择器中的一个入口。该入口可以包含多个 Harness provider，切换路由仍使用 ACP 返回的完整模型 ID。可选主题只依赖客户端展示的数据，未导入主题时可用相同的模型和思考档位。
 
 ## Zed 连接方式
 

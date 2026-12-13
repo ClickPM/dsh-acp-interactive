@@ -30,7 +30,6 @@ export const DEFAULT_REASONING_VALUE = 'default'
 const CLIENT_CATALOG_MAX_MODELS = 256
 /** Known T3 Code 0.1.15 opaque model-id ceiling; full reversible route ids are preserved. */
 const CLIENT_CATALOG_MAX_ID_LENGTH = 128
-const CLIENT_CATALOG_MAX_NAME_LENGTH = 160
 
 /**
  * Encode an adapter-owned effort id without colliding with the default row.
@@ -221,13 +220,12 @@ export function decodeModelValue(value: string): { provider: string; model: stri
 
 interface CatalogModelOption {
   readonly value: string
-  name: string
+  readonly name: string
   readonly description?: string
 }
 
 interface CatalogModelEntry {
   readonly provider: string
-  readonly providerName: string
   readonly model: string
   readonly option: CatalogModelOption
 }
@@ -242,41 +240,6 @@ interface ModelCatalog {
   readonly groups: CatalogProviderGroup[]
   readonly entries: CatalogModelEntry[]
   readonly currentValue: string | undefined
-}
-
-function modelLabelKey(name: string): string {
-  return name.trim().slice(0, CLIENT_CATALOG_MAX_NAME_LENGTH).toLowerCase()
-}
-
-/**
- * Append a short provider (or model-id) suffix only to colliding display names
- * so flat pickers can distinguish routes without altering encoded route ids.
- */
-function disambiguateModelNames(entries: readonly CatalogModelEntry[]): void {
-  const byName = Map.groupBy(entries, entry => modelLabelKey(entry.option.name))
-  const used = new Set(byName.keys())
-  for (const bucket of byName.values()) {
-    if (bucket.length < 2) continue
-    const byProvider = Map.groupBy(bucket, entry => entry.provider)
-    const byLabel = Map.groupBy(byProvider.values(), group => modelLabelKey(group[0]!.providerName))
-    for (const entry of bucket) {
-      const providerLabel = byLabel.get(modelLabelKey(entry.providerName))!.length > 1
-        ? entry.provider
-        : entry.providerName
-      const sameProviderCollision = byProvider.get(entry.provider)!.length > 1
-      const suffix = byProvider.size > 1
-        ? sameProviderCollision ? `${providerLabel} / ${entry.model}` : providerLabel
-        : entry.model
-      // A provider may already use the generated label as another model's name.
-      // Keep the distinguishing part visible even when T3 clips long labels.
-      const base = `${entry.option.name.trim()} (${suffix})`
-      let label = base
-      let index = 1
-      while (used.has(modelLabelKey(label))) label = `[${index++}] ${base}`
-      used.add(modelLabelKey(label))
-      entry.option.name = label
-    }
-  }
 }
 
 /** Report client catalog limits in diagnostics while keeping every full reversible route id. */
@@ -301,16 +264,12 @@ async function collectModelCatalog(
   ctx: Context,
   selection: ModelSelection | undefined,
 ): Promise<ModelCatalog> {
-  const providerNames = new Map<string, string>()
   const providerCatalogs = (await Promise.all(ctx.llm.listProviders().map(async (provider) => {
-    const providerName = provider.name.trim() || provider.id
-    providerNames.set(provider.id, providerName)
     try {
       const models = await ctx.llm.listModels(provider.id)
       if (models.length === 0) return undefined
       const entries: CatalogModelEntry[] = models.map(model => ({
         provider: provider.id,
-        providerName,
         model: model.id,
         option: {
           value: encodeModelValue(provider.id, model.id),
@@ -343,8 +302,7 @@ async function collectModelCatalog(
         name: selection.model,
         description: 'Current route; the provider catalog does not advertise this model.',
       }
-      const providerName = providerNames.get(selection.provider) ?? selection.provider
-      entries.push({ provider: selection.provider, providerName, model: selection.model, option: currentOption })
+      entries.push({ provider: selection.provider, model: selection.model, option: currentOption })
       const providerGroup = groups.find(group => group.group === selection.provider)
       if (providerGroup === undefined) {
         groups.push({ group: selection.provider, name: selection.provider, options: [currentOption] })
@@ -436,17 +394,14 @@ function buildConfigOptions(
  * @param ctx - context carrying the LLM registry and optional permission presets.
  * @param target - live agent or prepared session whose permission state is projected.
  * @param selection - model route selected for the next assembled step.
- * @param t3Client - disambiguate names in T3's flattened picker.
  * @returns every currently available session configuration option.
  */
 export async function sessionConfigOptions(
   ctx: Context,
   target: Agent | Session,
   selection: ModelSelection | undefined,
-  t3Client = false,
 ): Promise<SessionConfigOption[]> {
   const catalog = await collectModelCatalog(ctx, selection)
-  if (t3Client) disambiguateModelNames(catalog.entries)
   const activeResolved = selection === undefined
     ? undefined
     : await resolveRouteInfo(ctx, selection.provider, selection.model, true)
@@ -459,7 +414,7 @@ export async function sessionConfigOptions(
  * @param ctx - context carrying the LLM registry and optional permission presets.
  * @param target - live agent or prepared session whose permission state is projected.
  * @param selection - model route selected for the next assembled step.
- * @param t3Client - apply T3 picker labels and report T3 catalog limits.
+ * @param t3Client - report T3 catalog limits in diagnostics.
  * @returns complete `configOptions` plus optional `models` (`SessionModelState`).
  */
 export async function sessionConfiguration(
@@ -472,10 +427,7 @@ export async function sessionConfiguration(
   if (selection === undefined) {
     return { configOptions: buildConfigOptions(ctx, target, undefined, catalog, undefined) }
   }
-  if (t3Client) {
-    disambiguateModelNames(catalog.entries)
-    warnClientCatalogLimits(ctx, catalog.entries)
-  }
+  if (t3Client) warnClientCatalogLimits(ctx, catalog.entries)
   const currentValue = catalog.currentValue as string
   let activeResolved: LlmResolvedModelInfo | undefined
   const resolvedEntries = await Promise.all(catalog.entries.map(async (entry) => {

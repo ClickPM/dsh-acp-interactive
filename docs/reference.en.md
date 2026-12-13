@@ -11,7 +11,7 @@ Detailed behavior of the ACP surface implemented by [dsh-acp-interactive](../REA
 | `provider` | Optional provider route for newly created agents. |
 | `model` | Optional model id for newly created agents. |
 
-`stream` is a runtime-only test override. Production reserves stdout for ACP frames and reads frames from stdin.
+`stream` is a runtime-only test override. Production reserves stdout for ACP frames and reads frames from stdin. The standalone CLI subcommand `dsh-acp-interactive install-t3` (alias `--install-t3`) and `--help` run without booting Cordis and write all human-readable output to stderr: `install-t3` atomically updates `providerInstances` in `$T3CODE_HOME/userdata/settings.json` only after confirming T3 Code is installed on the machine, and otherwise reports that T3 Code is not installed and exits with status `1` without creating files.
 ## Authentication and credentials
 
 Before using the official DeepSeek API for the first time, run:
@@ -89,7 +89,7 @@ When `ctx.userQuestions` is composed, the plugin registers a provider for its ex
 
 ## Session configuration
 
-`session/new`, `session/load`, and `session/resume` return the complete ACP `configOptions` list. The model selector groups each adapter's advisory catalog by provider and encodes the complete provider/model route in each value. Selection reads and writes `agent.model.current()` / `agent.model.select(...)` with `installModelSelection(agentCtx)` mounted during agent setup (unmaterialized probes use their staged selection or the deployment defaults), so the selected route applies at the next model step that enters prompt assembly; a step already assembling or running keeps its captured route. Restored sessions use the latest logged selection or request header, and an unadvertised restored route remains a current-only row instead of being replaced by the composition default. Client values not present in the current directory are rejected.
+`session/new`, `session/load`, and `session/resume` return the complete ACP `configOptions` list. The model selector groups each adapter's advisory catalog by provider, preserves each model's original display name verbatim (without disambiguation suffixes), and encodes the complete provider/model route in each value. Selection reads and writes `agent.model.current()` / `agent.model.select(...)` with `installModelSelection(agentCtx)` mounted during agent setup (unmaterialized probes use their staged selection or the deployment defaults), so the selected route applies at the next model step that enters prompt assembly; a step already assembling or running keeps its captured route. Restored sessions use the latest logged selection or request header, and an unadvertised restored route remains a current-only row instead of being replaced by the composition default. Client values not present in the current directory are rejected.
 
 Configuration projection accepts ACP 1.x's `model_config` category and gates boolean options on the client's `session.configOptions.boolean` capability. The current composition has no real boolean domain option, so it does not invent or advertise a toggle; unknown boolean configuration and malformed value types are rejected explicitly.
 
