@@ -23,6 +23,7 @@
 ## Release
 
 - Keep package version, manifest, lockfile, packaged configuration, docs, and local installation instructions consistent.
+- Every release must include matching `## <version>` sections in `CHANGELOG.md` and `CHANGELOG.zh.md`; `.github/workflows/release.yml` builds the bilingual GitHub Release announcement from those sections via `scripts/build-release-notes.mjs` and fails before publishing if either is missing.
 - Verify a packed installation from outside this repository before publishing a behavior release.
 - Tags `v*.*.*` run `.github/workflows/release.yml`; npm publishing uses trusted publishing gated by the `NPM_TRUSTED_PUBLISHING` repository variable. Never add a publishing token to CI.
 - `registry/agent.json` and `icon.svg` are the canonical ACP Registry entry; run `npm run check:registry` whenever either changes.

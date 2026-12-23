@@ -47,6 +47,9 @@ jobs:
             exit 1
           fi
 
+      - name: Build GitHub Release notes from changelogs
+        run: node scripts/build-release-notes.mjs "$TAG" --output "$RUNNER_TEMP/release-notes.md"
+
       - name: Install from lockfile
         run: npm ci
 
@@ -85,15 +88,15 @@ jobs:
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             # A re-run (for example after enabling trusted publishing) refreshes
-            # the assets instead of failing on the existing Release.
+            # the release notes and assets instead of failing on the existing Release.
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
             gh release upload "$TAG" --clobber \
               deepseekharness-acp-interactive-*.tgz integrations/t3/dsh-clawd.json SHA256SUMS.txt
           else
             gh release create "$TAG" \
               --verify-tag \
               --title "$TAG" \
-              --generate-notes \
-              --notes "npm: https://www.npmjs.com/package/deepseekharness-acp-interactive/v/${TAG#v}" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
               deepseekharness-acp-interactive-*.tgz integrations/t3/dsh-clawd.json SHA256SUMS.txt
           fi
 
