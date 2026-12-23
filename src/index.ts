@@ -315,6 +315,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
   let imagePromptEnabled = false
   let elicitationEnabled = false
   let booleanConfigEnabled = false
+  let planCardsEnabled = false
   let clientName: string | undefined
   let conn: AgentConnection
   let drainTail = Promise.resolve()
@@ -456,6 +457,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     cwd,
     enabled: terminalOutputEnabled,
     maxTextChars: isT3CodeClient(clientName) ? MAX_TOOL_CARD_TEXT_CHARS : Infinity,
+    structuredCommands: isT3CodeClient(clientName),
   })
 
   const makeRecord = (
@@ -1096,6 +1098,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
           && capabilities.elicitation.form !== null
         booleanConfigEnabled = capabilities?.session?.configOptions?.boolean !== undefined
           && capabilities.session.configOptions.boolean !== null
+        planCardsEnabled = capabilities?.plan !== undefined && capabilities.plan !== null
         return Promise.resolve({
           protocolVersion: PROTOCOL_VERSION,
           agentInfo: { name: AGENT_NAME, version: PACKAGE_VERSION },
@@ -1589,7 +1592,17 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
     },
     () => elicitationEnabled,
     (request, options) => conn.client.request(methods.client.elicitation.create, request, options),
-    () => isT3CodeClient(clientName),
+    {
+      collapsibleSingleChoiceOther: () => isT3CodeClient(clientName),
+      planCards: () => planCardsEnabled,
+      notifyPlan: (sessionId, update) => {
+        const record = sessions.get(brandString<SessionId>(sessionId))
+        /* v8 ignore next -- the answerer resolved this id from an owned live record. */
+        if (record === undefined) return Promise.resolve()
+        notify(record, update)
+        return record.outputTail
+      },
+    },
   ))
 
   let quiescing: Promise<void> | undefined

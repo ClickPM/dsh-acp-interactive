@@ -217,6 +217,60 @@ describe('interactive ACP tool presentation', () => {
     })
   })
 
+  it('sends structured command fields and unfenced output when the client reads them', () => {
+    const structured = { enabled: false, cwd: work, structuredCommands: true }
+    expect(projectToolCall('t1', {
+      card: 'terminal', title: 'pnpm test', description: 'Run tests',
+    }, structured)).toMatchObject({
+      kind: 'execute',
+      rawInput: { command: 'pnpm test', description: 'Run tests' },
+      content: [{ type: 'content', content: { type: 'text', text: 'Run tests' } }],
+    })
+    expect(projectToolCall('t2', { card: 'terminal', title: 'pwd' }, structured))
+      .toMatchObject({ rawInput: { command: 'pwd' } })
+    expect(projectToolCall('t3', {
+      card: 'terminal', title: 'pwd', description: 'Show directory',
+    }, { enabled: false, cwd: work })).toMatchObject({ rawInput: 'pwd' })
+
+    // A background launch keeps its generic card; only an execute command string becomes structured.
+    expect(projectToolCall('bg', {
+      card: 'generic', title: 'npm run dev', kind: 'execute', rawInput: 'npm run dev', content: text('Start server'),
+    }, structured)).toMatchObject({ kind: 'execute', rawInput: { command: 'npm run dev' } })
+    expect(projectToolCall('bg-zed', {
+      card: 'generic', title: 'npm run dev', kind: 'execute', rawInput: 'npm run dev',
+    }, { enabled: false, cwd: work })).toMatchObject({ rawInput: 'npm run dev' })
+    expect(projectToolCall('obj', {
+      card: 'generic', title: 'search', kind: 'execute', rawInput: { q: 'acp' },
+    }, structured)).toMatchObject({ rawInput: { q: 'acp' } })
+    expect(projectToolCall('str', {
+      card: 'generic', title: 'note', kind: 'other', rawInput: 'free text',
+    }, structured)).toMatchObject({ rawInput: 'free text' })
+
+    expect(projectToolResult('t1', { card: 'terminal', output: 'ok\n', exitCode: 2 }, true, structured)).toEqual({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 't1',
+      status: 'failed',
+      content: [{ type: 'content', content: { type: 'text', text: 'ok' } }],
+      rawOutput: { output: 'ok', exitCode: 2 },
+    })
+    const killed = projectToolResult('t2', { card: 'terminal', signal: 'SIGTERM' }, true, structured)
+    expect(killed.rawOutput).toEqual({ output: '' })
+    expect(projectToolResult('t3', { card: 'terminal', output: 'ok\n', exitCode: 0 }, false, {
+      ...structured, enabled: true,
+    })).toMatchObject({
+      rawOutput: { output: 'ok\n', exitCode: 0 },
+      _meta: { terminal_output: { data: 'ok\n' }, terminal_exit: { exit_code: 0 } },
+    })
+    const longOutput = `${'A'.repeat(MAX_TOOL_CARD_TEXT_CHARS + 500)}TAIL-ERROR-42`
+    const bounded = projectToolResult('t4', { card: 'terminal', output: longOutput, exitCode: 1 }, true, {
+      ...structured, maxTextChars: MAX_TOOL_CARD_TEXT_CHARS,
+    })
+    const boundedText = (bounded.content?.[0] as { content: { text: string } }).content.text
+    expect(boundedText.startsWith(TOOL_CARD_TRUNCATION_MARKER)).toBe(true)
+    expect(boundedText.endsWith('TAIL-ERROR-42')).toBe(true)
+    expect(bounded.rawOutput).toEqual({ output: boundedText, exitCode: 1 })
+  })
+
   it('projects every completed result card and optional field', () => {
     const terminal = { enabled: false, cwd: work }
     expect(projectToolResult('g', { card: 'generic', title: 'Done', content: text('ok') }, true, terminal))

@@ -27,6 +27,12 @@ export interface TerminalRendering {
   enabled: boolean
   /** Limit text previews on T3 without clipping other editors' output. */
   maxTextChars?: number
+  /**
+   * Send commands as structured fields: `rawInput.command` and `rawInput.description`
+   * on the call, `rawOutput.output` and `rawOutput.exitCode` on the result, and unfenced
+   * result text. T3 Code reads command rows from these fields.
+   */
+  structuredCommands?: boolean
   /** Absolute session workspace when one was recorded. */
   cwd: string | undefined
 }
@@ -153,7 +159,7 @@ export function projectToolCall(
         title: displayTitle(view.title, view.locations?.[0]?.path, terminal.cwd),
         kind: view.kind ?? 'other',
         status: 'in_progress',
-        ...view.rawInput === undefined ? {} : { rawInput: view.rawInput },
+        ...view.rawInput === undefined ? {} : { rawInput: genericRawInput(view, terminal) },
         ...view.locations === undefined ? {} : { locations: view.locations },
         ...view.content === undefined ? {} : { content: projectContent(view.content, terminal.maxTextChars) },
         ...meta === undefined ? {} : { _meta: meta },
@@ -190,7 +196,9 @@ export function projectToolCall(
         title: view.title,
         kind: 'execute',
         status: 'in_progress',
-        rawInput: view.title,
+        rawInput: terminal.structuredCommands === true
+          ? { command: view.title, ...view.description === undefined ? {} : { description: view.description } }
+          : view.title,
         ...content.length === 0 ? {} : { content },
         ...meta === undefined ? {} : { _meta: meta },
       }
@@ -276,6 +284,7 @@ function projectTerminalResult(
   mcpIdentity: McpToolIdentity | undefined,
 ): ToolCallSessionUpdate {
   const output = view.output ?? ''
+  const structured = terminal.structuredCommands === true
   if (!terminal.enabled) {
     const body = boundToolCardText(output.replace(/\n+$/, ''), terminal.maxTextChars)
     const meta = mergeCardMeta(undefined, mcpIdentity)
@@ -285,8 +294,9 @@ function projectTerminalResult(
       status,
       content: [{
         type: 'content',
-        content: { type: 'text', text: `\`\`\`console\n${body}\n\`\`\`` },
+        content: { type: 'text', text: structured ? body : `\`\`\`console\n${body}\n\`\`\`` },
       }],
+      ...structured ? { rawOutput: commandOutput(body, view) } : {},
       ...view.title === undefined ? {} : { title: view.title },
       ...meta === undefined ? {} : { _meta: meta },
     }
@@ -296,6 +306,7 @@ function projectTerminalResult(
     sessionUpdate: 'tool_call_update',
     toolCallId: callId,
     status,
+    ...structured ? { rawOutput: commandOutput(data, view) } : {},
     ...view.title === undefined ? {} : { title: view.title },
     _meta: {
       terminal_output: { terminal_id: callId, data },
@@ -303,6 +314,24 @@ function projectTerminalResult(
       ...mcpIdentity === undefined ? {} : { serverId: mcpIdentity.serverId, toolName: mcpIdentity.toolName },
     },
   }
+}
+
+/** Command output and exit status in the field names T3 Code reads from `rawOutput`. */
+function commandOutput(output: string, view: TerminalResultView): Record<string, unknown> {
+  return { output, ...view.exitCode === undefined ? {} : { exitCode: view.exitCode } }
+}
+
+/**
+ * Keep a tool-owned generic `rawInput`, except that an `execute` card's command
+ * string becomes `{ command }` for clients that read commands as structured fields.
+ */
+function genericRawInput(
+  view: Extract<ToolCallView, { card: 'generic' }>,
+  terminal: TerminalRendering,
+): unknown {
+  return terminal.structuredCommands === true && view.kind === 'execute' && typeof view.rawInput === 'string'
+    ? { command: view.rawInput }
+    : view.rawInput
 }
 
 function terminalExit(callId: string, view: TerminalResultView): Record<string, unknown> {

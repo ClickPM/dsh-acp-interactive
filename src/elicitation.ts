@@ -5,6 +5,7 @@ import {
   type CreateElicitationRequest,
   type ElicitationPropertySchema,
   type SendRequestOptions,
+  type SessionNotification,
 } from '@agentclientprotocol/sdk'
 import { UserQuestionError } from '@deepseek-ai/dsh-user-questions'
 import type {
@@ -136,6 +137,41 @@ async function awaitElicitation(
   })
 }
 
+/** UI-only plan card updates for a plan-review question. */
+export type PlanCardUpdate = Extract<SessionNotification['update'], { sessionUpdate: 'plan_update' | 'plan_removed' }>
+
+/** Options for the ACP form elicitation answerer. */
+export interface QuestionAnswererOptions {
+  /**
+   * Whether the client folds optional `qN_other` single-choice companion fields
+   * into one native choice-plus-other control.
+   */
+  collapsibleSingleChoiceOther?: () => boolean
+  /** Whether the client advertised `plan_update` and `plan_removed` support. */
+  planCards?: () => boolean
+  /**
+   * Send one UI-only session update for the owning session, ordered after its
+   * earlier updates. The returned promise settles once the update is written.
+   */
+  notifyPlan?: (sessionId: string, update: PlanCardUpdate) => Promise<void>
+}
+
+/**
+ * The plan of a Harness plan-review question, with the id its card uses.
+ * The card is keyed by the logged tool call so a reconnecting client can match
+ * it to the call. Only `dsh-plan-mode` sets this intent.
+ */
+function reviewedPlan(request: AskUserQuestionRequest, index: number): { planId: string; markdown: string } | undefined {
+  for (const question of request.questions) {
+    if (question.intent?.kind !== 'plan-review') continue
+    const markdown = question.detail?.trim() ?? ''
+    if (markdown.length === 0) return undefined
+    const callId = question.intent.callId
+    return { planId: callId === undefined ? `plan-review-${index}` : `plan-review:${callId}`, markdown }
+  }
+  return undefined
+}
+
 /**
  * Build the answerer that routes only bridge-owned root agents to ACP form
  * elicitation.
@@ -151,8 +187,7 @@ async function awaitElicitation(
  * @param owns - returns the session id only for an exact bridge-owned agent.
  * @param enabled - whether the initialized client advertised form elicitation.
  * @param create - ACP client request method.
- * @param collapsibleSingleChoiceOther - whether the connected client folds optional
- * `qN_other` single-choice companion fields into a single native choice+other control.
+ * @param options - T3 single-choice folding and plan-card projection.
  * @returns listener suitable for `ctx.on('user-questions/request', ...)`.
  */
 export function acpQuestionAnswerer(
@@ -162,25 +197,44 @@ export function acpQuestionAnswerer(
     request: CreateElicitationRequest,
     options?: SendRequestOptions,
   ) => Promise<CreateElicitationResponse>,
-  collapsibleSingleChoiceOther: () => boolean = () => false,
+  options: QuestionAnswererOptions = {},
 ): (
   request: AskUserQuestionRequest,
   next: () => Promise<AskUserQuestionAnswer>,
 ) => Promise<AskUserQuestionAnswer> {
+  const collapsible = options.collapsibleSingleChoiceOther ?? ((): boolean => false)
+  let reviews = 0
   return async (request, next) => {
     const sessionId = owns(request)
     if (sessionId === undefined || !enabled()) return next()
-    const { fields, wire } = formRequest(request, sessionId, collapsibleSingleChoiceOther())
-    const response = await awaitElicitation(request, create(
-      wire,
-      request.signal === undefined ? undefined : { cancellationSignal: request.signal },
-    ))
-    if (!CreateElicitationResponse.isAccept(response)) {
-      if (!CreateElicitationResponse.isDecline(response) && !CreateElicitationResponse.isCancel(response)) {
-        throw new UserQuestionError('elicitation returned an unsupported action', 'INVALID_ANSWER')
-      }
-      throw new UserQuestionError('the user dismissed the question without answering', 'ASK_CANCELLED')
+    const { fields, wire } = formRequest(request, sessionId, collapsible())
+    // The card shows the plan beside the question and leaves once it settles.
+    // It is display-only: the plan already lives in the logged tool call.
+    const notifyPlan = options.notifyPlan
+    const plan = notifyPlan !== undefined && options.planCards?.() === true
+      ? reviewedPlan(request, ++reviews)
+      : undefined
+    // The card precedes the question so the client can show the plan above it.
+    if (plan !== undefined) {
+      await notifyPlan?.(sessionId, {
+        sessionUpdate: 'plan_update',
+        plan: { type: 'markdown', planId: plan.planId, content: plan.markdown },
+      })
     }
-    return acceptedAnswer(fields, response)
+    try {
+      const response = await awaitElicitation(request, create(
+        wire,
+        request.signal === undefined ? undefined : { cancellationSignal: request.signal },
+      ))
+      if (!CreateElicitationResponse.isAccept(response)) {
+        if (!CreateElicitationResponse.isDecline(response) && !CreateElicitationResponse.isCancel(response)) {
+          throw new UserQuestionError('elicitation returned an unsupported action', 'INVALID_ANSWER')
+        }
+        throw new UserQuestionError('the user dismissed the question without answering', 'ASK_CANCELLED')
+      }
+      return acceptedAnswer(fields, response)
+    } finally {
+      if (plan !== undefined) void notifyPlan?.(sessionId, { sessionUpdate: 'plan_removed', planId: plan.planId })
+    }
   }
 }

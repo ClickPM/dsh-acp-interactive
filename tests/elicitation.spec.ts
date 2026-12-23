@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { CreateElicitationRequest, CreateElicitationResponse } from '@agentclientprotocol/sdk'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { UserQuestionError, type AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
-import { acpQuestionAnswerer } from '../src/elicitation.js'
+import { acpQuestionAnswerer, type PlanCardUpdate, type QuestionAnswererOptions } from '../src/elicitation.js'
 
 const agent = { id: 'agent' } as unknown as Agent
 
@@ -19,17 +20,54 @@ function answerer(options: {
   owns?: string
   enabled?: boolean
   collapsibleSingleChoiceOther?: boolean
+  plan?: Pick<QuestionAnswererOptions, 'planCards' | 'notifyPlan'>
   create: (wire: CreateElicitationRequest) => Promise<CreateElicitationResponse>
 }) {
   const answer = acpQuestionAnswerer(
     () => options.owns,
     () => options.enabled ?? true,
     options.create,
-    options.collapsibleSingleChoiceOther === undefined
+    options.collapsibleSingleChoiceOther === undefined && options.plan === undefined
       ? undefined
-      : () => options.collapsibleSingleChoiceOther ?? false,
+      : {
+          ...options.collapsibleSingleChoiceOther === undefined
+            ? {}
+            : { collapsibleSingleChoiceOther: () => options.collapsibleSingleChoiceOther ?? false },
+          ...options.plan,
+        },
   )
   return (question: AskUserQuestionRequest) => answer(question, noAnswerer)
+}
+
+const PLAN = '# Rollout\n\n1. Ship it'
+
+function planReview(callId?: string, detail: string | null = PLAN): AskUserQuestionRequest['questions'] {
+  return [{
+    id: 'review',
+    header: 'Plan review',
+    question: 'Approve this plan and leave plan mode?',
+    ...detail === null ? {} : { detail },
+    options: [{ label: 'Approve' }, { label: 'Keep planning' }],
+    intent: {
+      kind: 'plan-review',
+      approve: 'Approve',
+      ...callId === undefined ? {} : { callId: ToolCallId(callId) },
+    },
+  }]
+}
+
+function recordingPlan(enabled = true) {
+  const events: Array<{ sessionId: string; update: PlanCardUpdate } | 'elicitation'> = []
+  return {
+    events,
+    plan: {
+      planCards: () => enabled,
+      notifyPlan: (sessionId: string, update: PlanCardUpdate) => {
+        events.push({ sessionId, update })
+        return Promise.resolve()
+      },
+    },
+  }
 }
 
 describe('ACP user-question elicitation', () => {
@@ -281,5 +319,79 @@ describe('ACP user-question elicitation', () => {
     })(request([{ id: 'route', question: 'Which?', options: [{ label: 'Fast' }] }])))
       .rejects.toMatchObject({ code: 'NO_PROVIDER' })
     expect(sentWithoutForm).toBe(false)
+  })
+
+  it('shows a plan-review plan as a card before the question and removes it after any outcome', async () => {
+    const accepted = recordingPlan()
+    const answer = await answerer({
+      owns: 'session',
+      plan: accepted.plan,
+      create: () => {
+        accepted.events.push('elicitation')
+        return Promise.resolve({ action: 'accept', content: { q0: 'Approve' } })
+      },
+    })(request(planReview('call-1')))
+    expect(answer).toEqual({ answers: [{ id: 'review', selected: ['Approve'] }] })
+    expect(accepted.events).toEqual([
+      {
+        sessionId: 'session',
+        update: {
+          sessionUpdate: 'plan_update',
+          plan: { type: 'markdown', planId: 'plan-review:call-1', content: PLAN },
+        },
+      },
+      'elicitation',
+      { sessionId: 'session', update: { sessionUpdate: 'plan_removed', planId: 'plan-review:call-1' } },
+    ])
+
+    // Dismissal and cancellation remove the card too, and a review without a
+    // logged call id still gets a distinct card id per question.
+    const dismissed = recordingPlan()
+    const dismiss = answerer({ owns: 'session', plan: dismissed.plan, create: () => Promise.resolve({ action: 'cancel' }) })
+    await expect(dismiss(request(planReview()))).rejects.toMatchObject({ code: 'ASK_CANCELLED' })
+    await expect(dismiss(request(planReview()))).rejects.toMatchObject({ code: 'ASK_CANCELLED' })
+    expect(dismissed.events.map(event => event === 'elicitation' ? event : event.update)).toEqual([
+      { sessionUpdate: 'plan_update', plan: { type: 'markdown', planId: 'plan-review-1', content: PLAN } },
+      { sessionUpdate: 'plan_removed', planId: 'plan-review-1' },
+      { sessionUpdate: 'plan_update', plan: { type: 'markdown', planId: 'plan-review-2', content: PLAN } },
+      { sessionUpdate: 'plan_removed', planId: 'plan-review-2' },
+    ])
+
+    const aborted = recordingPlan()
+    const controller = new AbortController()
+    const pending = Promise.withResolvers<CreateElicitationResponse>()
+    const asking = answerer({ owns: 'session', plan: aborted.plan, create: () => pending.promise })(
+      request(planReview('call-2'), controller.signal),
+    )
+    await Promise.resolve()
+    controller.abort()
+    await expect(asking).rejects.toMatchObject({ code: 'ASK_ABORTED' })
+    expect(aborted.events.at(-1)).toEqual({
+      sessionId: 'session',
+      update: { sessionUpdate: 'plan_removed', planId: 'plan-review:call-2' },
+    })
+    pending.resolve({ action: 'cancel' })
+  })
+
+  it('sends no plan card without client support, a plan-review intent, or plan text', async () => {
+    const create = () => Promise.resolve<CreateElicitationResponse>({ action: 'accept', content: { q0: 'Approve' } })
+    const unsupported = recordingPlan(false)
+    await answerer({ owns: 'session', plan: unsupported.plan, create })(request(planReview('call-1')))
+    expect(unsupported.events).toEqual([])
+
+    const blank = recordingPlan()
+    await answerer({ owns: 'session', plan: blank.plan, create })(request(planReview('call-2', '  \n')))
+    await answerer({ owns: 'session', plan: blank.plan, create })(request(planReview('call-3', null)))
+    expect(blank.events).toEqual([])
+
+    const ordinary = recordingPlan()
+    await answerer({ owns: 'session', plan: ordinary.plan, create: () => Promise.resolve({ action: 'accept', content: { q0: 'Fast' } }) })(
+      request([{ id: 'route', question: 'Which?', detail: PLAN, options: [{ label: 'Fast' }] }]),
+    )
+    expect(ordinary.events).toEqual([])
+
+    // Capability without a delivery channel stays silent instead of failing the question.
+    await expect(answerer({ owns: 'session', plan: { planCards: () => true }, create })(request(planReview('call-4'))))
+      .resolves.toEqual({ answers: [{ id: 'review', selected: ['Approve'] }] })
   })
 })

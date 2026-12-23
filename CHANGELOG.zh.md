@@ -2,6 +2,22 @@
 
 [dsh-acp-interactive](README.zh.md) 的版本说明。English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2.0.3
+
+`2.0.3` 将组合的 DeepSeek Harness 基线从 `0.3.0-rc.1` 升级到最新 rc `0.3.0-rc.5`，Cordis 升至 `4.2.1`，Schemastery 升至 `3.20.1`，并适配 T3 Code `0.1.17` 的命令行显示和计划卡片。ACP SDK 保持 `1.4.0`。
+
+- **Harness `0.3.0-rc.5`**：无需修改源码。兼容性基线固定到 `dsh-v0.3.0-rc.5`，其 11 个官方 ACP spec 与 rc.1 逐字节相同。编辑器配置仍组合 64 个插件。
+- **T3 命令行**：仅对 T3 客户端生效：
+  - shell 调用以 `{ command, description }` 发送 `rawInput`；
+  - 结果以 `{ output, exitCode }` 发送 `rawOutput`；
+  - 结果文本去掉 console 代码块标记。
+
+  T3 因此能显示真实命令、描述、退出状态和纯文本输出，不再显示 `Tool`、标题片段或带代码块标记的文本。Zed 的输出保持不变。
+- **T3 计划卡片**：客户端声明支持 `plan` 更新时，`exit_plan_mode` 发起的计划评审会先以 T3 计划卡片展示计划，作答、关闭或取消后移除卡片。卡片只用于界面，不写入会话日志，也不进入模型上下文。
+- **未适配**：T3 的下一句提示建议需要 Harness 提供生成能力，目前没有已发布的插件提供。
+
+**升级**：安装 `deepseekharness-acp-interactive@2.0.3` 后重启 agent。DSH Clawd 主题未变，可直接用于 T3 Code `0.1.17`。详见 [Upstream 0.3.0-rc.5 and T3 Code 0.1.17 Agent Note](docs/agent-notes/2026-12-23-upstream-0.3.0-rc.5-and-t3-0.1.17.md)。
+
 ## 2.0.2
 
 `2.0.2` 新增一键注册到 T3 Code 的安装命令（`dsh-acp-interactive install-t3`），并将 T3 Code 的模型名称展示与 Pi 对齐：直接原样透传各 provider 的原始 `model.name`，不再附加消歧后缀。组合的 DeepSeek Harness 基线保持在 `0.3.0-rc.1`，ACP SDK 保持 `1.4.0`。

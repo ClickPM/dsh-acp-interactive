@@ -63,7 +63,7 @@ stdout 仅传输 JSON-RPC 的约束。
 
 MCP 配置是在线、完整且逐 session 归属的。声明通过 `McpClient.Config` 规范化（`closeTimeoutMs: 5000`、`expandTemplates: false`、`toolCallTimeoutMs: 60000`、`failOnStartupError: true`）。Stdio command 直接以 executable 加 argv（`shell: false`，支持路径含空格）传递，不经过 shell 拼接；显式零原型 env（如 `T3_ACP_MCP_ENDPOINT`、`T3_ACP_MCP_AUTHORIZATION`）和 HTTP headers 叠加在去敏后的父环境之上，不会持久化到 session log，也不会进入模型上下文。MCP SDK `2.2.0` 自动协商协议版本（遇到 `server/discover -> -32601` 时回退至 `initialize`）。支持稳定 ACP v1 的 stdio 与 HTTP transport；SSE、ACP 代理 MCP 和未知变体会明确失败。初始连接或工具发现失败会使整个创建／恢复事务失败，并回滚此前已经启动的全部 server。Load/resume 只采用当前请求的完整配置，因此省略、移除、更换或启动失败的 server 都不会继承旧连接。确定性的 `mcp__<server>__<tool>` 名称在恢复后保持稳定，同时逐 session 私有 Cordis root 允许两个 session 使用同名 server 而不共享工具。此外，用户通过 `$DSH_HOME/cordis.patch.yml` 的 `- insert:` 挂载的根级 `@deepseek-ai/dsh-mcp-client` 插件由 `dsh-app-boot` 原生加载并由各 session 与进程内 subagent 继承；非探针 `session/new`、`session/load`、`session/resume` 以及探针惰性物化在创建 agent 前会有界且可取消地等待初始 Loader 启动完成（默认上限 `10000ms`，可通过 `startupReadyTimeoutMs` 调整），既保证首轮工具可见，又不会因远端挂起阻塞探针、会话或 `stdin` EOF 退出；当客户端在某个 session 中显式传入同名 `serverName` 时，该 session 会遮蔽同命名空间的根级工具与 server instructions，不影响其他 session。详见 [Agent Note](agent-notes/2026-12-06-user-patch-mcp-startup-readiness.md)。
 
-实时工具卡片只在能从会话 MCP 注册记录核实身份时提供 `_meta.serverId` 与 `_meta.toolName`。历史重放和有损改名不补写身份。T3 的普通工具和终端文本预览保留末尾 32,768 个 UTF-16 代码单元并提示截断，结构化 diff、持久记录和模型输入保持完整。成功压缩后的上下文用量来自已组合的 `tokenMeter`，下一次模型样本会覆盖该值。
+实时工具卡片只在能从会话 MCP 注册记录核实身份时提供 `_meta.serverId` 与 `_meta.toolName`。历史重放和有损改名不补写身份。T3 的普通工具和终端文本预览保留末尾 32,768 个 UTF-16 代码单元并提示截断，结构化 diff、持久记录和模型输入保持完整。T3 的终端卡片还会以 `rawInput: { command, description }` 发送命令，以 `rawOutput: { output, exitCode }` 发送结果，结果文本不带 console 代码块标记，因为 T3 从这些字段生成命令行。成功压缩后的上下文用量来自已组合的 `tokenMeter`，下一次模型样本会覆盖该值。
 
 个人统一配置可放在客户端侧，但不是本包的运行依赖。例如 Zed 的 `context_servers` 可把每个服务配置为 `agent-config-mcp serve <service-id>`，随后通过标准 ACP `mcpServers` 传入本包；本包仍只消费协议记录，不读取个人目录或识别该命令。独立 Harness WebUI 若使用自己的 agent-config consumer，必须在每个 agent 的私有 Cordis root 中另建连接，而且不能把该 consumer 加入本包的 `config/cordis.yml`。因此 Zed ACP 与 `npx dsh` WebUI 可以共享静态服务定义和凭据引用，但不共享 MCP Client、transport、工具注册表、session ID、取消信号、子进程或重连任务。完整边界见 [Agent Note](agent-notes/2026-09-07-agent-config-integration.md)。
 
@@ -77,7 +77,7 @@ T3 的 Skills 列表使用 `$name`。适配器只在用户正文中识别独立�
 
 组合 `ctx.planMode` 后，新建、加载和恢复的 session 会公布 `default` 与 `plan` mode。`session/set_mode` 委托该服务处理，已提交的 `plan/mode` 事件发布 `current_mode_update`；transport 不保留平行的 mode 状态。
 
-组合 `ctx.userQuestions` 后，插件会为自己精确拥有的根 agent 注册 provider，同时 `dsh-user-questions` 也会对存活的委派子 agent（`origin === 'subagent'`）抛出 `DELEGATED_CALLER`。声明稳定 ACP form elicitation 的客户端会收到结构化问题、选项、多选字段、可选自由文本和 plan-review 详情。拒绝或关闭返回 `ASK_CANCELLED`，turn 或 request 取消返回 `ASK_ABORTED`，未知的未来 action 会失败关闭；不支持 form elicitation 的客户端会明确失败。
+组合 `ctx.userQuestions` 后，插件会为自己精确拥有的根 agent 注册 provider，同时 `dsh-user-questions` 也会对存活的委派子 agent（`origin === 'subagent'`）抛出 `DELEGATED_CALLER`。声明稳定 ACP form elicitation 的客户端会收到结构化问题、选项、多选字段、可选自由文本和 plan-review 详情。同时声明 `clientCapabilities.plan` 的客户端会在问题之前收到 markdown `plan_update` 形式的待评审计划，并在问题结束后收到 `plan_removed`。这些卡片只用于界面，重放历史时不会重发。拒绝或关闭返回 `ASK_CANCELLED`，turn 或 request 取消返回 `ASK_ABORTED`，未知的未来 action 会失败关闭；不支持 form elicitation 的客户端会明确失败。
 
 ## Session 配置
 

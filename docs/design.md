@@ -20,7 +20,7 @@ DeepSeek 官方同样不需要修改 API。适配器连接的是 dsh 的 agent �
 - [DSH Clawd](../integrations/t3/dsh-clawd.json) 是 npm 包内置的 T3 主题，发布流程也把同一文件作为附件。图标样式只匹配选择器中实例 ID 与 Registry ID 完全一致的 ACP 回退图标。主题导入和启用由 T3 管理。
 - ACP 只投影 dsh 已经拥有的状态，不让编辑器代替 dsh 执行工具或扩大文件访问范围。
 
-独立 launcher 使用经过评审的 editor profile，不自动复制官方完整 profile。`config/editor-profile.json` 固化准入规则、选入能力、暂缓能力和官方参考快照；对账检查只报告候选包、人类命令、必要 provider 与关键 consumer 的变化，必须经显式评审后才修改 `config/cordis.yml`。当前基线（`0.3.0-rc.1`）选入 `64` 个已发布的 bare 插件与 `7` 项已评审能力——涵盖本地 filesystem search 及其 cooperative timeout policy、web（经 `dsh-deepseek-auth`）、原生根工具注册表（`dsh-tool-registry-native`）、会话存储与数据层（`dsh-session-store` / `dsh-session-data-persisted`）、会话工作目录及其运行时上下文（`dsh-working-directory` / `dsh-working-directory-context`），以及进程内 subagent；LSP、持久终端、continuable 控制工具与进程外 subagent backend、workflow、`web-deepseek-api`、`agent-team`、`tool-registry-ptc`、`session-persistence-sqlite`、spill/pruning 策略及辅助上下文／文档／控制工具继续暂缓。相关决定见 [Editor Profile Agent Note](agent-notes/2026-08-26-editor-profile.md)、[In-Process Subagents Agent Note](agent-notes/2026-09-10-in-process-subagents.md)、[Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md) 与 [Upstream 0.3.0-rc.1 Baseline Agent Note](agent-notes/2026-12-12-upstream-0.3.0-rc.1-baseline.md)。
+独立 launcher 使用经过评审的 editor profile，不自动复制官方完整 profile。`config/editor-profile.json` 固化准入规则、选入能力、暂缓能力和官方参考快照；对账检查只报告候选包、人类命令、必要 provider 与关键 consumer 的变化，必须经显式评审后才修改 `config/cordis.yml`。当前基线（`0.3.0-rc.5`）选入 `64` 个已发布的 bare 插件与 `7` 项已评审能力——涵盖本地 filesystem search 及其 cooperative timeout policy、web（经 `dsh-deepseek-auth`）、原生根工具注册表（`dsh-tool-registry-native`）、会话存储与数据层（`dsh-session-store` / `dsh-session-data-persisted`）、会话工作目录及其运行时上下文（`dsh-working-directory` / `dsh-working-directory-context`），以及进程内 subagent；LSP、持久终端、continuable 控制工具与进程外 subagent backend、workflow、`web-deepseek-api`、`agent-team`、`tool-registry-ptc`、`session-persistence-sqlite`、spill/pruning 策略及辅助上下文／文档／控制工具继续暂缓。相关决定见 [Editor Profile Agent Note](agent-notes/2026-08-26-editor-profile.md)、[In-Process Subagents Agent Note](agent-notes/2026-09-10-in-process-subagents.md)、[Upstream 0.2.2-rc.5 & T3 Compatibility Agent Note](agent-notes/2026-11-19-upstream-0.2.2-rc.5-and-t3-compat.md) 与 [Upstream 0.3.0-rc.1 Baseline Agent Note](agent-notes/2026-12-12-upstream-0.3.0-rc.1-baseline.md)。
 
 自包含启动器的长期约束记录在 [Agent Note](agent-notes/2026-08-26-self-contained-launcher.md)。
 
@@ -134,6 +134,10 @@ dsh agent loop -> selected provider (DeepSeek or user-configured route)
 ## T3 Code 适配（2.0.0）
 
 无 MCP 的 T3 探针在会话配置队列里校验和暂存模型与档位。只有首次提示、权限预设或模式变更才需要创建代理。适配器在写入暂存选择前接管代理，写入失败时重试仍使用同一个代理和选择。模型目录直接透传各 provider 的原始模型显示名（与 Pi 一致），T3 单选表单、技能目录和目录上限诊断只对已识别的客户端生效。计划模式和权限继续分别由 Harness 管理。详见[实现与审计记录](agent-notes/2026-12-11-t3-code.md)与[模型名称透传记录](agent-notes/2026-12-13-t3-raw-model-names.md)。
+
+## T3 Code 0.1.17 适配（2.0.3）
+
+仅对 T3 客户端，终端卡片在调用中以 `rawInput: { command, description }` 发送命令，在结果中以 `rawOutput: { output, exitCode }` 发送输出，结果文本不再带 console 代码块标记。客户端声明 `plan` 能力时，`dsh-plan-mode` 的计划评审会先以 markdown `plan_update` 展示计划，作答、关闭或取消后发送 `plan_removed`。卡片只用于界面，不写入会话日志，也不进入模型上下文。Zed 与其他客户端的载荷保持不变。详见 [Agent Note](agent-notes/2026-12-23-upstream-0.3.0-rc.5-and-t3-0.1.17.md)。
 
 ## 后续阶段
 

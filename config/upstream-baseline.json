@@ -14,10 +14,13 @@
     "config, session-data/session-store fixtures, and canonical `SessionHeader.cwd`",
     "resolution via `ctx.get('fs')`), and the session format still ends at v4.",
     "codec.spec.ts is aligned and passes against src/codec.ts; bridge, dispose,",
-    "turns, updates, and harness classifications below still hold."
+    "turns, updates, and harness classifications below still hold.",
+    "Re-reviewed at dsh-v0.3.0-rc.5: all eleven spec files, tests/harness.ts, and the",
+    "shared packages/mcp/mcp-client/tests fixtures are byte-identical to rc.1, so",
+    "every classification below carries over unchanged."
   ],
-  "ref": "dsh-v0.3.0-rc.1",
-  "packageVersion": "0.3.0-rc.1",
+  "ref": "dsh-v0.3.0-rc.5",
+  "packageVersion": "0.3.0-rc.5",
   "acpTestPath": "packages/acp/acp/tests",
   "sharedFixturePaths": [
     "packages/mcp/mcp-client/tests"

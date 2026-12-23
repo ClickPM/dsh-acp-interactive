@@ -2,6 +2,22 @@
 
 Release notes for [dsh-acp-interactive](README.md). 中文版见 [CHANGELOG.zh.md](CHANGELOG.zh.md).
 
+## 2.0.3
+
+Version `2.0.3` moves the composed DeepSeek Harness baseline from `0.3.0-rc.1` to `0.3.0-rc.5`, the latest rc. Cordis moves to `4.2.1` and Schemastery to `3.20.1`. It also adapts to T3 Code `0.1.17` command rows and plan cards. The ACP SDK stays on `1.4.0`.
+
+- **Harness `0.3.0-rc.5`**: no source change was needed. The pinned compatibility baseline moves to `dsh-v0.3.0-rc.5`, whose eleven official ACP specs are byte-identical to rc.1. The editor profile still composes 64 plugins.
+- **T3 command rows**: for T3 clients only:
+  - shell calls send `rawInput` as `{ command, description }`;
+  - results send `rawOutput` as `{ output, exitCode }`;
+  - result text drops the console code fence.
+
+  T3 now shows the real command, its description and exit status, and plain output instead of `Tool`, title fragments, or fenced text. Zed output is unchanged.
+- **T3 plan cards**: when the client advertises `plan` updates, a plan review from `exit_plan_mode` first shows the plan as a T3 proposed-plan card. The card leaves once the review is answered, dismissed, or cancelled. It is display-only and never enters the session log or model context.
+- **Not adapted**: T3 next-prompt suggestions need a Harness provider. No published plugin offers one.
+
+**Upgrade** by installing `deepseekharness-acp-interactive@2.0.3` and restarting the agent. The DSH Clawd theme is unchanged and works with T3 Code `0.1.17`. See the [Upstream 0.3.0-rc.5 and T3 Code 0.1.17 Agent Note](docs/agent-notes/2026-12-23-upstream-0.3.0-rc.5-and-t3-0.1.17.md).
+
 ## 2.0.2
 
 Version `2.0.2` adds a one-click T3 Code registration command (`dsh-acp-interactive install-t3`) and aligns T3 Code model display names with Pi by passing through each provider's raw `model.name` verbatim without appending disambiguation suffixes. DeepSeek Harness stays on `0.3.0-rc.1` and `@agentclientprotocol/sdk` stays on `1.4.0`.
