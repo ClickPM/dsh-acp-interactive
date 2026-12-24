@@ -18,6 +18,7 @@ import {
 } from '@agentclientprotocol/sdk'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import {
+  HarnessError,
   LlmAdapter,
   type GenerateOptions,
   type LlmResolvedModelInfo,
@@ -44,8 +45,10 @@ import SessionPersistence, {
   SessionPersistenceRevision,
   SessionReadOnlyError,
   type SessionAccess,
+  type SessionDeletionReservation,
   type SessionHandle,
   type SessionHandleReadResult,
+  type SessionPersistenceCapabilities,
   type SessionPersistenceSnapshot,
 } from '@deepseek-ai/dsh-session-persistence'
 import SessionQueryEngine, {
@@ -205,6 +208,17 @@ class HarnessPersistence extends SessionPersistence {
 
   list(): Promise<readonly SessionPersistenceSnapshot[]> {
     return Promise.resolve([...this.entries.values()].map(snapshotOf))
+  }
+
+  capabilities(): SessionPersistenceCapabilities {
+    return { delete: false }
+  }
+
+  reserveDeletion(id: SessionId): Promise<SessionDeletionReservation> {
+    return Promise.reject(new HarnessError(
+      `HarnessPersistence does not support deleting session ${id}`,
+      'SESSION_DELETE_UNSUPPORTED',
+    ))
   }
 
   private claim(id: SessionId, access: SessionAccess, entry: PersistedEntry): Promise<SessionHandle> {

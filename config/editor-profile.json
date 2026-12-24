@@ -77,11 +77,12 @@
     {
       "id": "model-generated-session-title",
       "decision": "selected",
-      "reason": "The published first-prompt provider summarizes the first eligible human message through the exact logged model route, while the log-backed title service preserves the immediate deterministic fallback and ACP projects accepted revisions.",
+      "reason": "The published first-prompt provider summarizes the first eligible human message through the exact logged model route (via AuxiliaryModel.bindSlot, which follows the primary model when auxiliary-model is not mounted), while the log-backed title service preserves the immediate deterministic fallback and ACP projects accepted revisions.",
       "requiredPackages": [
         "@deepseek-ai/dsh-session-title-first-prompt-llm",
         "@deepseek-ai/dsh-session-title-llm",
         "@deepseek-ai/dsh-session-title",
+        "@deepseek-ai/dsh-auxiliary-model",
         "@deepseek-ai/dsh-llm"
       ]
     },
@@ -181,11 +182,17 @@
       ]
     },
     {
-      "id": "workflow",
-      "reason": "Workflow PTC execution needs its own cancellation, settlement, and teardown coverage before inclusion.",
+      "id": "auxiliary-model-routing",
+      "reason": "@deepseek-ai/dsh-auxiliary-model is installed as a runtime peer dependency of dsh-session-title-llm (bindSlot), while composing its service and slot rows in config/cordis.yml is deferred pending explicit review of routing titles to DeepSeek Flash instead of following the session's primary model.",
       "excludedCompositionPackages": [
-        "@deepseek-ai/dsh-tool-workflow",
-        "@deepseek-ai/dsh-workflow-ptc"
+        "@deepseek-ai/dsh-auxiliary-model"
+      ]
+    },
+    {
+      "id": "multi-directory-workspace-environment",
+      "reason": "Multi-directory workspace environments (@deepseek-ai/dsh-session-environment) remain deferred while this ACP server explicitly rejects non-empty additionalDirectories.",
+      "excludedCompositionPackages": [
+        "@deepseek-ai/dsh-session-environment"
       ]
     },
     {
@@ -248,13 +255,13 @@
       "packages/bundle/web-app/presets/standard.patch.yml"
     ],
     "candidatePatterns": [
-      "^@deepseek-ai/dsh-(?:(?:command-.+)|permission-presets$|plan-mode$|skill-filesystem$|goal(?:-.+)?$|jobs-local$|web(?:-.+)?$|lsp(?:-.+)?$|terminal(?:-.+)?$|subagent(?:-.+)?$|workflow(?:-.+)?$|spill(?:-.+)?$|compaction-tool-result-pruner$|tool-(?:fs-search|goal|jobs|web|ralph|subagent(?:-.+)?|workflow)$|tool-call-timeout-policy$)"
+      "^@deepseek-ai/dsh-(?:(?:command-.+)|permission-presets$|plan-mode$|skill-filesystem$|goal(?:-.+)?$|jobs-local$|web(?:-.+)?$|lsp(?:-.+)?$|terminal(?:-.+)?$|subagent(?:-.+)?$|spill(?:-.+)?$|compaction-tool-result-pruner$|tool-(?:fs-search|goal|jobs|web|subagent(?:-.+)?)$|tool-call-timeout-policy$)"
     ],
     "providerPatterns": [
-      "^@deepseek-ai/dsh-(?:skill-filesystem$|goal(?:-.+)?$|jobs-local$|web(?:-.+)?$|lsp(?:-.+)?$|terminal(?:-.+)?$|subagent(?:-.+)?$|workflow(?:-.+)?$|spill(?:-.+)?$|compaction-tool-result-pruner$|tool-call-timeout-policy$)"
+      "^@deepseek-ai/dsh-(?:skill-filesystem$|goal(?:-.+)?$|jobs-local$|web(?:-.+)?$|lsp(?:-.+)?$|terminal(?:-.+)?$|subagent(?:-.+)?$|spill(?:-.+)?$|compaction-tool-result-pruner$|tool-call-timeout-policy$)"
     ],
     "consumerPatterns": [
-      "^@deepseek-ai/dsh-(?:command-.+|permission-presets$|plan-mode$|tool-(?:fs-search|goal|jobs|web|ralph|subagent(?:-.+)?|workflow)$)"
+      "^@deepseek-ai/dsh-(?:command-.+|permission-presets$|plan-mode$|tool-(?:fs-search|goal|jobs|web|subagent(?:-.+)?)$)"
     ],
     "snapshot": {
       "candidatePackages": [
@@ -280,12 +287,10 @@
         "@deepseek-ai/dsh-tool-subagent",
         "@deepseek-ai/dsh-tool-subagent-control",
         "@deepseek-ai/dsh-tool-web",
-        "@deepseek-ai/dsh-tool-workflow",
         "@deepseek-ai/dsh-web",
         "@deepseek-ai/dsh-web-deepseek-api",
         "@deepseek-ai/dsh-web-fetch-http",
-        "@deepseek-ai/dsh-web-search-deepseek",
-        "@deepseek-ai/dsh-workflow-ptc"
+        "@deepseek-ai/dsh-web-search-deepseek"
       ],
       "humanCommands": ["compact", "feedback", "goal", "permission", "plan"],
       "requiredProviders": [
@@ -303,8 +308,7 @@
         "@deepseek-ai/dsh-web",
         "@deepseek-ai/dsh-web-deepseek-api",
         "@deepseek-ai/dsh-web-fetch-http",
-        "@deepseek-ai/dsh-web-search-deepseek",
-        "@deepseek-ai/dsh-workflow-ptc"
+        "@deepseek-ai/dsh-web-search-deepseek"
       ],
       "criticalConsumers": [
         "@deepseek-ai/dsh-command-compact",
@@ -317,8 +321,7 @@
         "@deepseek-ai/dsh-tool-jobs",
         "@deepseek-ai/dsh-tool-subagent",
         "@deepseek-ai/dsh-tool-subagent-control",
-        "@deepseek-ai/dsh-tool-web",
-        "@deepseek-ai/dsh-tool-workflow"
+        "@deepseek-ai/dsh-tool-web"
       ]
     }
   }

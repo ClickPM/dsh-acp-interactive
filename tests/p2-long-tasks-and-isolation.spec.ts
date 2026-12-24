@@ -124,16 +124,17 @@ describe('P2 compaction usage, long logs, and T3 preview/cwd isolation', () => {
   it('projects pre/post-compaction usage, preserves todos/title across /compact, and recovers accurately on session/load', async () => {
     const longTopic = 'architecture-constraint '.repeat(350)
     harness = await makeHarness([
-      // Turn 1: write todo plan, then answer with large pre-compaction provider usage.
+      // Turn 1: write todo plan, then answer with large pre-compaction provider usage
+      // (below the default 128_000 - 65_536 = 62_464 auto-compaction pressure threshold).
       toolCallStep('todo-1', 'todo_write', {
         todos: [
           { content: 'Audit compaction usage', status: 'in_progress' },
           { content: 'Verify reload', status: 'pending' },
         ],
       }, 42_000),
-      usageResponse(`Captured full baseline notes: ${longTopic}`, 68_500, 120),
+      usageResponse(`Captured full baseline notes: ${longTopic}`, 48_500, 120),
       // Turn 2: add another large turn so /compact has a useful range to shrink.
-      usageResponse(`Extended verification transcript: ${longTopic}`, 74_000, 150),
+      usageResponse(`Extended verification transcript: ${longTopic}`, 54_000, 150),
       // Compaction summarizer call triggered by `/compact`.
       textResponse('## Goal\nVerify compaction usage and recovery.\n\n## Next Action\nConfirm reloaded gauge.'),
       // Post-reload turn 3: fresh post-compaction provider usage.
@@ -165,7 +166,7 @@ describe('P2 compaction usage, long logs, and T3 preview/cwd isolation', () => {
     })).resolves.toEqual({ stopReason: 'end_turn' })
 
     const preCompactionUsage = usageUpdates(ownUpdates(harness, sessionId))
-    expect(preCompactionUsage.at(-1)).toEqual({ sessionUpdate: 'usage_update', size: 128_000, used: 74_000 })
+    expect(preCompactionUsage.at(-1)).toEqual({ sessionUpdate: 'usage_update', size: 128_000, used: 54_000 })
 
     // Execute advertised `/compact` command.
     const beforeCompact = harness.updates.length
@@ -180,7 +181,7 @@ describe('P2 compaction usage, long logs, and T3 preview/cwd isolation', () => {
     const meteredUsed = postCompactLiveUsage.at(-1)!.used
     expect(postCompactLiveUsage.at(-1)!.size).toBe(128_000)
     expect(meteredUsed).toBeGreaterThan(0)
-    expect(meteredUsed).toBeLessThan(74_000)
+    expect(meteredUsed).toBeLessThan(54_000)
     // Compaction checkpoint framing stays in the durable session log and is never emitted as a user message.
     expect(agent.session.snapshotEvents().some(e => e.type === 'compaction/end' && e.data.error === undefined)).toBe(true)
     expect(compactUpdates.some(u => u.sessionUpdate === 'user_message_chunk')).toBe(false)
@@ -191,7 +192,7 @@ describe('P2 compaction usage, long logs, and T3 preview/cwd isolation', () => {
     await harness.client.loadSession({ sessionId, cwd: process.cwd(), mcpServers: [] })
 
     const firstLoadUpdates = ownUpdates(harness, sessionId, beforeFirstLoad)
-    // Reload restores last plan, last title, and post-compaction usage (never stale 74_000!).
+    // Reload restores last plan, last title, and post-compaction usage (never stale 54_000!).
     expect(firstLoadUpdates).toContainEqual({
       sessionUpdate: 'plan',
       entries: [
@@ -211,6 +212,7 @@ describe('P2 compaction usage, long logs, and T3 preview/cwd isolation', () => {
       .filter(u => u.sessionUpdate === 'user_message_chunk' && u.content.type === 'text')
       .map(u => (u as Extract<Update, { sessionUpdate: 'user_message_chunk' }>).content)
     expect(JSON.stringify(replayedUserTexts)).not.toContain('automatically generated checkpoint')
+    expect(JSON.stringify(replayedUserTexts)).not.toContain('<compacted-summary>')
 
     // Run a post-compaction turn and verify fresh provider usage replaces the estimate and survives a second load.
     const beforePostTurn = harness.updates.length
