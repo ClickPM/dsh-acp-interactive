@@ -834,7 +834,7 @@ it('awaits user-patched dsh-mcp-client startup so Turn 1, restore, and subagents
       sessionId: session.sessionId,
       prompt: [{ type: 'text', text: 'Call patched ping right away.' }],
     })
-    expect(res).toEqual({ stopReason: 'end_turn' })
+    expect(res).toMatchObject({ stopReason: 'end_turn' })
     expect(seenToolNamesPerRequest[0]).toContain('mcp__patched__ping')
     expect(updates).toContainEqual(expect.objectContaining({
       sessionUpdate: 'tool_call_update',

@@ -142,7 +142,15 @@ import {
 } from './mcp.js'
 import { createStartupGate, LOADER_READY_TIMEOUT_MS } from './startup.js'
 import { isDelegatedSession, SubagentTracker } from './subagents.js'
-import { projectCompactionUsage, projectUsageSample, type UsageState } from './usage.js'
+import {
+  createTurnUsage,
+  finalizeTurnUsage,
+  projectCompactionUsage,
+  projectUsageSample,
+  recordTurnUsage,
+  type TurnUsageAccumulator,
+  type UsageState,
+} from './usage.js'
 
 /** Registry id, executable name, and ACP agent name are one identifier. */
 const AGENT_NAME = 'dsh-acp-interactive'
@@ -194,6 +202,7 @@ interface AgentInflight {
   cancelRequested: boolean
   cancellationDone: PromiseWithResolvers<void>
   settlementStarted: boolean
+  usage: TurnUsageAccumulator
 }
 
 interface CommandInflight {
@@ -1482,6 +1491,10 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
           /* v8 ignore next -- admission remains installed until this finally block; close only cancels it. */
           if (record.inflight === admission) record.inflight = undefined
         }
+        if (admission.cancelRequested || admission.controller.signal.aborted) {
+          await record.mcp.dispose()
+          return { stopReason: 'cancelled' }
+        }
         if (dispatchCommand && commandText !== undefined) {
           const completed = Promise.withResolvers<void>()
           const inflight: CommandInflight = {
@@ -1515,6 +1528,7 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
           cancelRequested: false,
           cancellationDone: Promise.withResolvers<void>(),
           settlementStarted: false,
+          usage: createTurnUsage(),
         }
         record.inflight = inflight
         try {
@@ -1526,7 +1540,8 @@ export function apply(ctx: Context, config: AcpInteractiveConfig): void {
         settleAfterQuiescence(record, inflight)
         const stopReason = await completion.promise
         if (stopReason === 'cancelled') await record.mcp.dispose()
-        return { stopReason }
+        const usage = finalizeTurnUsage(inflight.usage)
+        return usage === undefined ? { stopReason } : { stopReason, usage }
         } finally {
           signal.removeEventListener('abort', requestAborted)
         }
@@ -1693,9 +1708,11 @@ function projectEvent(
     case 'assistant/message':
       // The message text was streamed live from the attempt's frames; only the
       // settlement's token accounting is new here.
-      return event.data.usage === undefined
-        ? []
-        : projectUsageSample(record.usage, event.data.turn, event.data.step, event.data.usage)
+      if (event.data.usage === undefined) return []
+      if (live !== undefined && record.inflight?.kind === 'agent') {
+        recordTurnUsage(record.inflight.usage, event.data.usage)
+      }
+      return projectUsageSample(record.usage, event.data.turn, event.data.step, event.data.usage)
     case 'assistant/attempt':
       // Log-only evidence of a failed, retried, or abandoned attempt. It is not
       // model-visible surface, so it must never reach the editor as a message.

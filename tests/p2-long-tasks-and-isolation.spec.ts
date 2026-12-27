@@ -159,11 +159,17 @@ describe('P2 compaction usage, long logs, and T3 preview/cwd isolation', () => {
     await expect(harness.client.prompt({
       sessionId,
       prompt: [{ type: 'text', text: `Start audit: ${longTopic}` }],
-    })).resolves.toEqual({ stopReason: 'end_turn' })
+    })).resolves.toEqual({
+      stopReason: 'end_turn',
+      usage: { inputTokens: 90_500, outputTokens: 130, totalTokens: 90_630 },
+    })
     await expect(harness.client.prompt({
       sessionId,
       prompt: [{ type: 'text', text: `Add build details: ${longTopic}` }],
-    })).resolves.toEqual({ stopReason: 'end_turn' })
+    })).resolves.toEqual({
+      stopReason: 'end_turn',
+      usage: { inputTokens: 54_000, outputTokens: 150, totalTokens: 54_150 },
+    })
 
     const preCompactionUsage = usageUpdates(ownUpdates(harness, sessionId))
     expect(preCompactionUsage.at(-1)).toEqual({ sessionUpdate: 'usage_update', size: 128_000, used: 54_000 })
@@ -219,7 +225,10 @@ describe('P2 compaction usage, long logs, and T3 preview/cwd isolation', () => {
     await expect(harness.client.prompt({
       sessionId,
       prompt: [{ type: 'text', text: 'continue after reload' }],
-    })).resolves.toEqual({ stopReason: 'end_turn' })
+    })).resolves.toEqual({
+      stopReason: 'end_turn',
+      usage: { inputTokens: 1_450, outputTokens: 35, totalTokens: 1_485 },
+    })
     expect(usageUpdates(ownUpdates(harness, sessionId, beforePostTurn)).at(-1)).toEqual({
       sessionUpdate: 'usage_update',
       size: 128_000,

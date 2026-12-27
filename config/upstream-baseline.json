@@ -21,11 +21,14 @@
     "Re-reviewed at dsh-v0.4.0-alpha.1: ten of the eleven spec files, tests/harness.ts,",
     "and packages/mcp/mcp-client/tests are byte-identical to 0.3.0-rc.5; turns.spec.ts",
     "migrated its two `agent/request-error` listeners to `agent/request-finish`.",
-    "codec.spec.ts remains aligned and passes against src/codec.ts; every divergent",
-    "classification still holds."
+    "Re-reviewed at dsh-v0.4.0-rc.1: nine of the eleven spec files, tests/harness.ts,",
+    "and packages/mcp/mcp-client/tests are byte-identical to 0.4.0-alpha.1; edges.spec.ts",
+    "and turns.spec.ts moved their test `MessageSourceMap` augmentation to",
+    "`@deepseek-ai/dsh-llm/types`. codec.spec.ts remains aligned and passes against",
+    "src/codec.ts; every divergent classification still holds."
   ],
-  "ref": "dsh-v0.4.0-alpha.1",
-  "packageVersion": "0.4.0-alpha.1",
+  "ref": "dsh-v0.4.0-rc.1",
+  "packageVersion": "0.4.0-rc.1",
   "acpTestPath": "packages/acp/acp/tests",
   "sharedFixturePaths": [
     "packages/mcp/mcp-client/tests"

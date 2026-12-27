@@ -500,7 +500,10 @@ describe('interactive ACP bridge', () => {
     await expect(harness.client.prompt({
       sessionId,
       prompt: [{ type: 'text', text: 'again' }],
-    })).resolves.toEqual({ stopReason: 'end_turn' })
+    })).resolves.toEqual({
+      stopReason: 'end_turn',
+      usage: { inputTokens: 40, outputTokens: 4, cachedReadTokens: 2, totalTokens: 46 },
+    })
   })
 
   it('admits resource links and rejects unsupported rich prompt blocks', async () => {
@@ -510,7 +513,10 @@ describe('interactive ACP bridge', () => {
     await expect(harness.client.prompt({
       sessionId,
       prompt: [{ type: 'resource_link', name: 'file', uri: 'file:///tmp/a' }],
-    })).resolves.toEqual({ stopReason: 'end_turn' })
+    })).resolves.toEqual({
+      stopReason: 'end_turn',
+      usage: { inputTokens: 40, outputTokens: 4, cachedReadTokens: 2, totalTokens: 46 },
+    })
     expect(harness.adapter.requests[0]?.messages.at(-1)).toMatchObject({
       content: [{ type: 'text', text: '\n[resource_link name="file" uri="file:///tmp/a"]\n' }],
     })

@@ -2,6 +2,19 @@
 
 [dsh-acp-interactive](README.zh.md) 的版本说明。English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2.1.0
+
+`2.1.0` 将组合的 DeepSeek Harness 基线从 `0.3.0-rc.5` 升级到 `0.4.0-rc.1`（同步升级 Cordis `4.3.0`、Schemastery `3.21.0` 与 `pi-ai` `1.11.0`），并适配 T3 Code `0.1.18` 的按轮次 prompt token 用量上报。ACP SDK 保持 `1.4.0`。
+
+- **Harness `0.4.0-rc.1`**：
+  - 将所有 `@deepseek-ai/dsh-*` 依赖升级至 `^0.4.0-rc.1`，同步升级 Cordis `4.3.0` 与 Schemastery `3.21.0`，并补齐 `dsh-session-title-llm` 运行时依赖 `@deepseek-ai/dsh-auxiliary-model`（默认保持主模型回退）。
+  - 兼容性基线 `config/upstream-baseline.json` 固定到 `dsh-v0.4.0-rc.1`，`codec.spec.ts` 保持 aligned 并全部通过。
+  - 在 `src/index.ts` 增加 admission 后显式取消守卫，确保在 `admitPrompt` 阶段取消且正常 resolve 时不再继续派发 `agent.followup()`。
+- **T3 Code `0.1.18` 按轮次 `PromptResponse.usage`**：
+  - 在每个实时 turn 中按已提交的 `assistant/message` step 累加 `inputTokens`、`outputTokens`、`totalTokens` 及可选 `cachedReadTokens`、`cachedWriteTokens`、`thoughtTokens`，并在 `PromptResponse.usage` 中返回（无 step 上报时省略，历史回放不累加）。
+
+**升级**：安装 `deepseekharness-acp-interactive@2.1.0` 后重启 agent。DSH Clawd 主题未变，可直接用于 T3 Code `0.1.18`。详见 [Upstream 0.4.0-rc.1 and T3 Code 0.1.18 Agent Note](docs/agent-notes/2026-12-26-upstream-0.4.0-rc.1-and-t3-0.1.18.md)。
+
 ## 2.0.3
 
 `2.0.3` 将组合的 DeepSeek Harness 基线从 `0.3.0-rc.1` 升级到最新 rc `0.3.0-rc.5`，Cordis 升至 `4.2.1`，Schemastery 升至 `3.20.1`，并适配 T3 Code `0.1.17` 的命令行显示和计划卡片。ACP SDK 保持 `1.4.0`。

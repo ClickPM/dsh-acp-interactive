@@ -10,7 +10,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { SessionNotification } from '@agentclientprotocol/sdk'
+import type { SessionNotification, Usage } from '@agentclientprotocol/sdk'
 import { errorChain, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-token-meter'
@@ -61,5 +61,64 @@ export function projectCompactionUsage(
   } catch (error: unknown) {
     ctx.logger.warn(`acp-interactive: post-compaction usage measurement failed: ${errorChain(error)}`)
     return []
+  }
+}
+
+/** Per-turn token usage accumulator projected onto `PromptResponse.usage`. */
+export interface TurnUsageAccumulator {
+  steps: number
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  cachedReadTokens: number | undefined
+  cachedWriteTokens: number | undefined
+  thoughtTokens: number | undefined
+}
+
+/** Create an empty per-turn token usage accumulator. */
+export function createTurnUsage(): TurnUsageAccumulator {
+  return {
+    steps: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    cachedReadTokens: undefined,
+    cachedWriteTokens: undefined,
+    thoughtTokens: undefined,
+  }
+}
+
+/** Add one committed model step's token usage to the active turn accumulator. */
+export function recordTurnUsage(acc: TurnUsageAccumulator, usage: TokenUsage): void {
+  acc.steps += 1
+  acc.inputTokens += usage.inputTokens
+  acc.outputTokens += usage.outputTokens
+  acc.totalTokens += usage.totalTokens ?? (
+    usage.inputTokens
+    + usage.outputTokens
+    + (usage.cacheReadTokens ?? 0)
+    + (usage.cacheWriteTokens ?? 0)
+  )
+  if (usage.cacheReadTokens !== undefined) {
+    acc.cachedReadTokens = (acc.cachedReadTokens ?? 0) + usage.cacheReadTokens
+  }
+  if (usage.cacheWriteTokens !== undefined) {
+    acc.cachedWriteTokens = (acc.cachedWriteTokens ?? 0) + usage.cacheWriteTokens
+  }
+  if (usage.reasoningTokens !== undefined) {
+    acc.thoughtTokens = (acc.thoughtTokens ?? 0) + usage.reasoningTokens
+  }
+}
+
+/** Finalize accumulated per-turn token usage for `PromptResponse.usage`, or `undefined` when no step reported usage. */
+export function finalizeTurnUsage(acc: TurnUsageAccumulator): Usage | undefined {
+  if (acc.steps === 0) return undefined
+  return {
+    totalTokens: acc.totalTokens,
+    inputTokens: acc.inputTokens,
+    outputTokens: acc.outputTokens,
+    ...acc.thoughtTokens === undefined ? {} : { thoughtTokens: acc.thoughtTokens },
+    ...acc.cachedReadTokens === undefined ? {} : { cachedReadTokens: acc.cachedReadTokens },
+    ...acc.cachedWriteTokens === undefined ? {} : { cachedWriteTokens: acc.cachedWriteTokens },
   }
 }

@@ -2,6 +2,19 @@
 
 Release notes for [dsh-acp-interactive](README.md). 中文版见 [CHANGELOG.zh.md](CHANGELOG.zh.md).
 
+## 2.1.0
+
+Version `2.1.0` upgrades the composed DeepSeek Harness baseline from `0.3.0-rc.5` to `0.4.0-rc.1` (with Cordis `4.3.0`, Schemastery `3.21.0`, and `pi-ai` `1.11.0`) and adapts to T3 Code `0.1.18` per-turn prompt usage reporting. The ACP SDK stays on `1.4.0`.
+
+- **Harness `0.4.0-rc.1`**:
+  - Upgraded all `@deepseek-ai/dsh-*` dependencies to `^0.4.0-rc.1` alongside Cordis `4.3.0` and Schemastery `3.21.0`, and added `@deepseek-ai/dsh-auxiliary-model` as a runtime dependency for `dsh-session-title-llm` (keeping primary-model fallback by default).
+  - Pinned `config/upstream-baseline.json` to `dsh-v0.4.0-rc.1`; `codec.spec.ts` remains aligned and passes against `src/codec.ts`.
+  - Added an explicit post-admission cancellation guard in `src/index.ts` so a prompt cancelled while `admitPrompt` resolves never proceeds to `agent.followup()`.
+- **T3 Code `0.1.18` per-turn `PromptResponse.usage`**:
+  - Accumulated per-step token usage (`inputTokens`, `outputTokens`, `totalTokens`, and optional `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) across committed `assistant/message` steps of each live turn and returned it on `PromptResponse.usage` (omitted when no step reported usage, and never accumulated during history replay).
+
+**Upgrade** by installing `deepseekharness-acp-interactive@2.1.0` and restarting the agent. The DSH Clawd theme is unchanged and works with T3 Code `0.1.18`. See the [Upstream 0.4.0-rc.1 and T3 Code 0.1.18 Agent Note](docs/agent-notes/2026-12-26-upstream-0.4.0-rc.1-and-t3-0.1.18.md).
+
 ## 2.0.3
 
 Version `2.0.3` moves the composed DeepSeek Harness baseline from `0.3.0-rc.1` to `0.3.0-rc.5`, the latest rc. Cordis moves to `4.2.1` and Schemastery to `3.20.1`. It also adapts to T3 Code `0.1.17` command rows and plan cards. The ACP SDK stays on `1.4.0`.

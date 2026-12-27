@@ -980,7 +980,7 @@ describe('P0: T3 zero-residue model probe, staged selection, and raw model names
             sessionId: created.sessionId,
             prompt: [{ type: 'text', text: 'verify staged route' }],
           })
-          expect(response).toEqual({ stopReason: 'end_turn' })
+          expect(response).toMatchObject({ stopReason: 'end_turn' })
           expect(customRequests.length).toBeGreaterThanOrEqual(1)
           expect(customRequests[0]).toMatchObject({
             model: 'deepseek-v4-pro',
